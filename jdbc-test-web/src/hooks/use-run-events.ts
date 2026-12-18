@@ -22,20 +22,61 @@ function record(value: unknown): value is Record<string, unknown> {
 function status(value: unknown): value is RunStatus {
   return typeof value === "string" && Object.hasOwn(runPresentation, value);
 }
-export function useRunEvents(id: string, run: Run | undefined) {
+export type RunEventsState =
+  | "connecting"
+  | "live"
+  | "reconnecting"
+  | "disconnected"
+  | "closed";
+
+const RESULTS_THROTTLE_MS = 1500;
+
+export function useRunEvents(id: string, run: Run | undefined): RunEventsState {
   const client = useQueryClient();
   const enabled = !!run && !isTerminal(run.status);
-  const [connection, setConnection] = useState<
-    "connecting" | "live" | "reconnecting"
-  >("connecting");
+  const [state, setState] = useState<{
+    id: string;
+    connection: Exclude<RunEventsState, "closed">;
+  }>({ id, connection: "connecting" });
   useEffect(() => {
     if (!enabled) return;
     const source = new EventSource(
       `${import.meta.env.VITE_API_BASE_URL ?? "/api"}/runs/${id}/events`,
     );
-    source.onopen = () => setConnection("live");
-    source.onerror = () => setConnection("reconnecting");
+    const closedReadyState =
+      typeof EventSource !== "undefined" && typeof EventSource.CLOSED === "number"
+        ? EventSource.CLOSED
+        : 2;
+    source.onopen = () => setState({ id, connection: "live" });
+    source.onerror = () =>
+      setState({
+        id,
+        connection:
+          source.readyState === closedReadyState ? "disconnected" : "reconnecting",
+      });
     let lastSequence = -1;
+    let lastResultsInvalidatedAt = 0;
+    let resultsTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleResultsInvalidation = () => {
+      const now = Date.now();
+      const elapsed = now - lastResultsInvalidatedAt;
+      if (elapsed >= RESULTS_THROTTLE_MS) {
+        if (resultsTimer !== null) {
+          clearTimeout(resultsTimer);
+          resultsTimer = null;
+        }
+        lastResultsInvalidatedAt = now;
+        void client.invalidateQueries({ queryKey: runsKeys.results(id) });
+        return;
+      }
+      if (resultsTimer === null) {
+        resultsTimer = setTimeout(() => {
+          resultsTimer = null;
+          lastResultsInvalidatedAt = Date.now();
+          void client.invalidateQueries({ queryKey: runsKeys.results(id) });
+        }, RESULTS_THROTTLE_MS - elapsed);
+      }
+    };
     const receive = (event: MessageEvent<string>) => {
       let data: unknown;
       try {
@@ -116,9 +157,13 @@ export function useRunEvents(id: string, run: Run | undefined) {
         return next;
       });
       if (event.type === "case.finished")
-        void client.invalidateQueries({ queryKey: runsKeys.results(id) });
+        scheduleResultsInvalidation();
       if (terminalStatus || (runStatus && isTerminal(runStatus)) ||
         (event.type === "run.snapshot" && status(body.status) && isTerminal(body.status))) {
+        if (resultsTimer !== null) {
+          clearTimeout(resultsTimer);
+          resultsTimer = null;
+        }
         source.close();
         void client.invalidateQueries({ queryKey: runsKeys.all });
       }
@@ -126,10 +171,12 @@ export function useRunEvents(id: string, run: Run | undefined) {
     for (const name of eventNames)
       source.addEventListener(name, receive as EventListener);
     return () => {
+      if (resultsTimer !== null) clearTimeout(resultsTimer);
       for (const name of eventNames)
         source.removeEventListener(name, receive as EventListener);
       source.close();
     };
   }, [client, enabled, id]);
-  return enabled ? connection : "closed";
+  if (!enabled) return "closed";
+  return state.id === id ? state.connection : "connecting";
 }

@@ -8,13 +8,14 @@ import { moduleName, profileName, runTitle } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Ban, CircleDashed, Clock, LoaderCircle, Play, Plus, TriangleAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/api/client";
 import { runsApi, runsKeys } from "@/api/runs";
-import { useRunEvents } from "@/hooks/use-run-events";
+import { useRunEvents, type RunEventsState } from "@/hooks/use-run-events";
+import type { ResultStatus } from "@/types/api";
 import { isTerminal } from "@/lib/status";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -33,15 +34,28 @@ export default function RunDetail() {
   const id = useParams().id!;
   const client = useQueryClient();
   const [tab, setTab] = useState("overview");
-  const [unsuccessfulVisit, setUnsuccessfulVisit] = useState(0);
+  const [resultsState, setResultsState] = useState<{
+    page: number;
+    status: ResultStatus | "";
+    moduleId: string;
+    sort: string;
+  }>({ page: 0, status: "", moduleId: "", sort: "scenarioId,asc" });
   const [cancelling, setCancelling] = useState(false);
+  const liveRef = useRef<RunEventsState>("connecting");
   const query = useQuery({
     queryKey: runsKeys.detail(id),
     queryFn: ({ signal }) => runsApi.get(id, signal),
-    refetchInterval: (query) =>
-      query.state.data && !isTerminal(query.state.data.status) ? 10_000 : false,
+    refetchInterval: (current) =>
+      current.state.data &&
+      !isTerminal(current.state.data.status) &&
+      liveRef.current !== "live"
+        ? 10_000
+        : false,
   });
   const live = useRunEvents(id, query.data);
+  useEffect(() => {
+    liveRef.current = live;
+  }, [live]);
   const cancel = useMutation({
     mutationFn: () => runsApi.cancel(id),
     onSuccess: () => {
@@ -94,9 +108,11 @@ export default function RunDetail() {
             ? t("ui.liveUpdatesConnected")
             : live === "reconnecting"
               ? t("ui.liveUpdatesReconnecting")
-              : live === "connecting"
-                ? t("ui.connectingLiveUpdates")
-                : t("record.ended")}
+              : live === "disconnected"
+                ? t("ui.liveUpdatesDisconnected")
+                : live === "connecting"
+                  ? t("ui.connectingLiveUpdates")
+                  : t("record.ended")}
         </span>
       </div> : null}
       <section aria-label={t("ui.runOutcomeSummary")} className="run-statistics">
@@ -134,7 +150,14 @@ export default function RunDetail() {
         {failureExplanation(run) ? <div role="alert" className="mt-3 rounded-lg border p-3 text-sm">
           <p>{failureExplanation(run)}</p>
           {completedWithFailures(run) ? <Button variant="ghost" size="sm" className="mt-2 text-primary"
-            onClick={() => { setUnsuccessfulVisit(previous => previous + 1); setTab("cases"); }}>{t("record.viewUnsuccessful")}</Button> : null}
+            onClick={() => {
+              setResultsState((previous) => ({
+                ...previous,
+                page: 0,
+                status: run.failed > 0 ? "FAILED" : "ABORTED",
+              }));
+              setTab("cases");
+            }}>{t("record.viewUnsuccessful")}</Button> : null}
           {run.executionIssues?.map((issue, index) => <p key={index} className="mt-2 break-words">{t("record.failureStage")}: {failurePhaseLabel(issue.phase)} · {String(issue.message ?? t("record.unknownCause"))}</p>)}
         </div> : null}
       </Card>
@@ -176,7 +199,7 @@ export default function RunDetail() {
           <RunTechnical run={run} />
         </TabsContent>
         <TabsContent value="cases">
-          <Results key={unsuccessfulVisit} id={id} modules={run.selectedModules} initialStatus={unsuccessfulVisit ? run.failed > 0 ? "FAILED" : "ABORTED" : ""} />
+          <Results id={id} modules={run.selectedModules} state={resultsState} onStateChange={setResultsState} />
         </TabsContent>
         <TabsContent value="report">
           <Report run={run} />

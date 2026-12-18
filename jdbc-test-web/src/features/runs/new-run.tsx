@@ -9,7 +9,7 @@ import { profileName, runSelectionName } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { JdbcUrl } from "@/components/jdbc-url";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -25,6 +25,7 @@ import { runsApi, runsKeys } from "@/api/runs";
 import type { Connection, DriverSummary } from "@/types/api";
 import { DriverSelect } from "@/features/drivers/driver-select";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/data-table";
 import {
   EmptyState,
@@ -50,7 +51,7 @@ export default function NewRun() {
   const [adapterFilter, setAdapterFilter] = useState("");
   const [connection, setConnection] = useState<Connection | null>(null);
   const [driver, setDriver] = useState<DriverSummary | null>(null);
-  const [budgetSeconds, setBudgetSeconds] = useState(1800);
+  const [budgetDraft, setBudgetDraft] = useState("1800");
   const [consent, setConsent] = useState(false);
   const [credentials, setCredentials] = useState<{
     connectionId: string; mode: RunPasswordMode; password: string;
@@ -81,12 +82,20 @@ export default function NewRun() {
     staleTime: 300_000,
   });
   const selection = useTestSelection(catalog.data);
-  const selectedIds = [...selection.selected];
+  const selectedIds = useMemo(() => [...selection.selected], [selection.selected]);
   const selectionCount = selectedIds.length;
-  const excludedIds = catalog.data?.scenarios.filter(item => !selection.selected.has(item.id)).map(item => item.id) ?? [];
+  const excludedIds = useMemo(
+    () =>
+      catalog.data?.scenarios
+        .filter((item) => !selection.selected.has(item.id))
+        .map((item) => item.id) ?? [],
+    [catalog.data, selection.selected],
+  );
   const profile = excludedIds.length ? "CUSTOM" : "FULL";
   const runName = name ?? `${chosen?.name ?? ""} · ${runSelectionName({profile, selectedModules: []})} · ${formatDateTime(nameTime)}`;
   const nameValid = runName.trim().length > 0 && runName.trim().length <= 200;
+  const trimmedBudget = budgetDraft.trim();
+  const budgetSeconds = /^\d+$/.test(trimmedBudget) ? Number(trimmedBudget) : Number.NaN;
   const budgetValid = Number.isInteger(budgetSeconds) && budgetSeconds >= 60 && budgetSeconds <= 7200;
   const outsideFilter = !!chosen && !!adapterFilter && chosen.adapterId !== adapterFilter;
   const chosenAdapter = adapters.data?.find((item) => item.id === chosen?.adapterId);
@@ -131,6 +140,17 @@ export default function NewRun() {
     },
     onSettled: () => { setCredentials(previous => previous ? { ...previous, password: "" } : null); },
   });
+  const unmet = useMemo(
+    () =>
+      step === 3 && catalog.data
+        ? catalog.data.scenarios.filter(
+            (item) =>
+              selection.selected.has(item.id) &&
+              missingPrerequisites(item, driverDetail.data?.dataSources).length > 0,
+          )
+        : [],
+    [step, catalog.data, selection.selected, driverDetail.data?.dataSources],
+  );
   if (
     connections.isPending ||
     (presetId && preset.isPending)
@@ -147,7 +167,6 @@ export default function NewRun() {
         }}
       />
     );
-  const unmet = catalog.data?.scenarios.filter(item => selection.selected.has(item.id) && missingPrerequisites(item, driverDetail.data?.dataSources).length) ?? [];
   const continueAllowed =
     step === 0
       ? !!chosen && !!chosenAdapter && !outsideFilter
@@ -262,13 +281,15 @@ export default function NewRun() {
             <TestSelection catalog={catalog.data} selected={selection.selected} onChange={selection.setSelected} />
             {selection.removed ? <p role="status" className="mt-3 text-sm">{t("selection.removed", { count: selection.removed })}</p> : null}
             <label className="mt-5 flex flex-wrap items-center gap-3 text-sm">{t("selection.budget")}
-              <input type="number" min={60} max={7200} step={1} value={budgetSeconds}
-                className="w-28 rounded-md border bg-background p-2"
-                onChange={event => setBudgetSeconds(Number(event.target.value))} />
+              <Input type="number" min={60} max={7200} step={1} value={budgetDraft}
+                aria-invalid={!budgetValid}
+                className="w-28"
+                onChange={event => setBudgetDraft(event.target.value)} />
             </label>
+            {!budgetValid ? <p role="alert" className="mt-2 text-xs text-destructive">{t("selection.budgetInvalid")}</p> : null}
             <p className="mt-2 text-xs text-muted-foreground">{t("selection.budgetHint")}</p>
             <p className="mt-5 text-sm font-semibold" aria-live="polite">
-              {t("wizard.selectedCount", {countText: selectionCount == null ? t("ui.scenariosInline") : plural(selectionCount, "scenario")})}</p>
+              {t("wizard.selectedCount", {countText: plural(selectionCount, "scenario")})}</p>
           </>
         ) : null}
         {step === 3 ? (
@@ -304,7 +325,7 @@ export default function NewRun() {
               <div>
                 <p className="eyebrow">{t("ui.selection")}</p>
                 <p className="mt-3 break-words font-semibold">
-                  {profileName(profile)} · {selectionCount == null ? t("ui.scenariosInline") : plural(selectionCount, "scenario")}</p>
+                  {profileName(profile)} · {plural(selectionCount, "scenario")}</p>
                 <p className="mt-2 text-sm text-muted-foreground">
                   {t("selection.review", { selected: selectionCount, excluded: excludedIds.length, total: catalog.data?.scenarios.length ?? 0 })}
 
@@ -356,7 +377,7 @@ export default function NewRun() {
         {step < 3 ? (
           <div className="flex flex-wrap items-center justify-end gap-3">
           {!continueAllowed && !(step === 0 && outsideFilter) ? <p id="continue-reason" className="text-sm text-muted-foreground">
-            {step === 0 ? t("ui.selectAConnectionToContinue") : step === 1 ? chosenDriver?.status !== "VALIDATED" ? t("ui.selectAValidatedDriverToContinue") : t("ui.enterThePasswordForThisRunTo") : t("ui.selectAtLeastOneModuleToContinue")}
+            {step === 0 ? t("ui.selectAConnectionToContinue") : step === 1 ? chosenDriver?.status !== "VALIDATED" ? t("ui.selectAValidatedDriverToContinue") : t("ui.enterThePasswordForThisRunTo") : !budgetValid ? t("selection.budgetInvalid") : t("ui.selectAtLeastOneModuleToContinue")}
           </p> : null}
           <Button aria-describedby={!continueAllowed ? step === 0 && outsideFilter ? "selected-outside-filter" : "continue-reason" : undefined}
             disabled={!continueAllowed}

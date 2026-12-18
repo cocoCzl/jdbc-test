@@ -2,7 +2,7 @@ import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -59,9 +59,10 @@ export default function Drivers() {
       toast.error(errorMessage(error));
     },
   });
-  const columns: ColumnDef<Driver>[] = [
+  const { isPending: validating, variables: validatingId, mutate: validateDriver } = validate;
+  const columns = useMemo<ColumnDef<Driver>[]>(() => [
     {
-      get header() { return t("ui.driverPackage"); },
+      header: () => t("ui.driverPackage"),
       accessorKey: "name",
       cell: ({ row }) => (
           <Link to={`/drivers/${row.original.id}`} className="resource-primary-link rounded-sm">
@@ -71,7 +72,7 @@ export default function Drivers() {
     },
     {
       id: "ui.vendorVersion",
-      get header() { return t("ui.vendorVersion"); },
+      header: () => t("ui.vendorVersion"),
       cell: ({ row }) => (
         <div className="run-cell-stack">
           <span className="resource-cell-text">{row.original.vendor}</span>
@@ -82,7 +83,7 @@ export default function Drivers() {
       ),
     },
     {
-      get header() { return t("ui.driverClass"); },
+      header: () => t("ui.driverClass"),
       accessorKey: "driverClass",
       cell: ({ getValue }) => (
         <span className="resource-code font-mono">{getValue<string>()}</span>
@@ -90,20 +91,20 @@ export default function Drivers() {
     },
     {
       id: "ui.status",
-      get header() { return t("ui.status"); },
+      header: () => t("ui.status"),
       cell: ({ row }) => (
         <StatusBadge {...driverPresentation[row.original.status]} />
       ),
     },
     {
       id: "ui.artifacts",
-      get header() { return t("ui.artifacts"); },
+      header: () => t("ui.artifacts"),
       cell: ({ row }) =>
         <span className="run-cell-number">{plural(row.original.artifacts.length, "JAR")}</span>,
     },
     {
       id: "ui.created",
-      get header() { return t("ui.created"); },
+      header: () => t("ui.created"),
       cell: ({ row }) => (
         <span className="run-cell-secondary run-cell-date">
           {formatDateTime(row.original.createdAt)}
@@ -112,25 +113,25 @@ export default function Drivers() {
     },
     {
       id: "ui.actions",
-      get header() { return t("ui.actions"); },
+      header: () => t("ui.actions"),
       cell: ({ row }) => (
         <div className="resource-actions">
           <ResourceAction
             label={t("resource.checkDriver", { name: row.original.name })} icon={ShieldCheck}
-            pending={validate.isPending && validate.variables === row.original.id}
-            disabled={validate.isPending}
+            pending={validating && validatingId === row.original.id}
+            disabled={validating}
             reason={t("ui.validating")}
-            onClick={() => { if (!validate.isPending) validate.mutate(row.original.id); }} />
+            onClick={() => { if (!validating) validateDriver(row.original.id); }} />
           <ResourceAction icon={Trash2} danger
             label={t("common.deleteName", {name: row.original.name})}
-            disabled={remove.isPending || (validate.isPending && validate.variables === row.original.id)}
+            disabled={remove.isPending || (validating && validatingId === row.original.id)}
             reason={t(remove.isPending ? "ui.pleaseWait" : "ui.validating")}
             onClick={() => setDeleting(row.original)}
           />
         </div>
       ),
     },
-  ];
+  ], [remove.isPending, validating, validateDriver, validatingId]);
   return (
     <>
       <Card as="section" className="panel overflow-hidden p-0" aria-busy={query.isFetching}>

@@ -9,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { runsApi, runsKeys } from "@/api/runs";
 import type { RunStatusGroup } from "@/types/api";
-import { runStatusGroupOrder, runStatusGroups } from "@/lib/status";
+import { isTerminal, runStatusGroupOrder, runStatusGroups } from "@/lib/status";
 import { plural } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, Pagination } from "@/components/data-table";
@@ -28,7 +28,10 @@ export default function Runs() {
   const query = useQuery({
     queryKey: runsKeys.list(params),
     queryFn: ({ signal }) => runsApi.list(params, signal),
-    refetchInterval: 10_000,
+    refetchInterval: (current) =>
+      current.state.data?.items.some((item) => !isTerminal(item.status))
+        ? 10_000
+        : false,
   });
   return (
     <Card as="section" className="panel run-history-panel overflow-hidden p-0" aria-busy={query.isFetching}>

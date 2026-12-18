@@ -847,5 +847,18 @@
   "record.adapterFingerprint": "Adapter manifest SHA-256",
   "driverPreset.dm": "Dameng / 达梦",
   "connection.dmUrlHint": "Use jdbc:dm://host:port?schema=SCHEMA. The path or schema parameter selects a schema, not a database. Enter the exact authorized schema name (case-sensitive quoted names are preserved).",
-  "adapter.dmQualification": "Project-maintained adapter. The registered combination is only DM DBMS 8.1.3.162 + driver 8.1.3.62, mode 0, Java 21; not vendor certification or an all-tests-pass claim. See database validation records for older-driver history, cleanup and open questions."
+  "adapter.dmQualification": "Project-maintained adapter. The registered combination is only DM DBMS 8.1.3.162 + driver 8.1.3.62, mode 0, Java 21; not vendor certification or an all-tests-pass claim. See database validation records for older-driver history, cleanup and open questions.",
+  "ui.skipToContent": "Skip to main content",
+  "ui.liveUpdatesDisconnected": "Live updates disconnected · polling",
+  "ui.unexpectedErrorTitle": "Something went wrong",
+  "ui.unexpectedErrorDescription": "An unexpected rendering error occurred. Reload the page or return to the dashboard.",
+  "ui.reloadPage": "Reload page",
+  "ui.returnDashboard": "Back to dashboard",
+  "selection.budgetInvalid": "Enter an integer between 60 and 7200 seconds.",
+  "selection.noMatchingCases": "No matching test cases",
+  "selection.noMatchingCasesHint": "Try another keyword or clear the search box to see all available modules.",
+  "selection.clearSearch": "Clear search",
+  "results.noMatchingCases": "No matching case results",
+  "results.noMatchingCasesHint": "Clear the status or module filter to view all recorded results.",
+  "results.clearFilters": "Clear filters"
 }

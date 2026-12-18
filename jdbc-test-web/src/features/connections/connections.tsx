@@ -4,7 +4,7 @@ import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Cable, Play, Plus, Trash2 } from "lucide-react";
 import { JdbcUrl } from "@/components/jdbc-url";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   useMutation,
   useQuery,
@@ -40,6 +40,10 @@ export default function Connections() {
   const [deleting, setDeleting] = useState<Connection | null>(null);
   const [testing, setTesting] = useState<Connection | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const activeTestingId = useRef<string | null>(null);
+  useEffect(() => {
+    activeTestingId.current = testing?.id ?? null;
+  }, [testing]);
   const [password, setPassword] = useState("");
   const [emptyPassword, setEmptyPassword] = useState(false);
   const [probe, setProbe] = useState<Probe | null>(null);
@@ -51,15 +55,26 @@ export default function Connections() {
     queryFn: ({ signal }) => connectionsApi.list(params, signal),
   });
   const test = useMutation({
-    mutationFn: () =>
-      connectionsApi.testSaved(testing!.id, emptyPassword ? "" : password || undefined),
-    onSuccess: (result) => {
-      setProbe(result);
+    mutationFn: (variables: { id: string; password: string | undefined }) =>
+      connectionsApi.testSaved(variables.id, variables.password),
+    onSuccess: (result, variables) => {
+      if (activeTestingId.current === variables.id) {
+        setProbe(result);
+      }
       toast.success(t("ui.connectionEstablished"));
       void client.invalidateQueries({ queryKey: connectionsKeys.all });
     },
-    onError: (failure) => setError(failure instanceof Error ? failure : new Error()),
-    onSettled: () => { setPassword(""); setTestingId(null); },
+    onError: (failure, variables) => {
+      if (activeTestingId.current === variables.id) {
+        setError(failure instanceof Error ? failure : new Error());
+      }
+    },
+    onSettled: (_data, _err, variables) => {
+      if (activeTestingId.current === variables.id) {
+        setPassword("");
+      }
+      setTestingId((current) => (current === variables.id ? null : current));
+    },
   });
   const remove = useMutation({
     mutationFn: () => connectionsApi.delete(deleting!.id),
@@ -73,10 +88,10 @@ export default function Connections() {
       toast.error(errorMessage(failure));
     },
   });
-  const columns: ColumnDef<Connection>[] = [
+  const columns = useMemo<ColumnDef<Connection>[]>(() => [
     {
       id: "ui.connection",
-      get header() { return t("ui.connection"); },
+      header: () => t("ui.connection"),
       cell: ({ row }) => (
           <Link className="resource-primary-link rounded-sm" to={`/connections/${row.original.id}`}>
             {row.original.name}
@@ -85,7 +100,7 @@ export default function Connections() {
     },
     {
       id: "ui.databaseAdapter",
-      get header() { return t("ui.databaseAdapter"); },
+      header: () => t("ui.databaseAdapter"),
       cell: ({ row }) => (
         <div className="run-cell-stack">
           <span className="resource-cell-text">{t("ui.databaseLabel")} {row.original.adapterId === "sqlserver" ? t("database.sqlServerRetired") : row.original.databaseType}</span>
@@ -97,7 +112,7 @@ export default function Connections() {
     },
     {
       id: "ui.jdbcURL",
-      get header() { return t("ui.jdbcURL"); },
+      header: () => t("ui.jdbcURL"),
       cell: ({ row }) => (
         <div className="resource-url-line">
           <JdbcUrl value={row.original.jdbcUrl} />
@@ -107,12 +122,12 @@ export default function Connections() {
     },
     {
       id: "ui.defaultDriver",
-      get header() { return t("ui.defaultDriver"); },
+      header: () => t("ui.defaultDriver"),
       cell: ({ row }) => <span className="resource-cell-text">{row.original.defaultDriver?.name ?? "—"}</span>,
     },
     {
       id: "ui.lastTest",
-      get header() { return t("ui.lastTest"); },
+      header: () => t("ui.lastTest"),
       cell: ({ row }) => (
         <div className="run-cell-stack">
           {row.original.lastConnectionTestStatus ? (
@@ -130,7 +145,7 @@ export default function Connections() {
     },
     {
       id: "ui.updated",
-      get header() { return t("ui.updated"); },
+      header: () => t("ui.updated"),
       cell: ({ row }) => (
         <span className="run-cell-secondary run-cell-date">
           {formatDateTime(row.original.updatedAt)}
@@ -139,7 +154,7 @@ export default function Connections() {
     },
     {
       id: "ui.actions",
-      get header() { return t("ui.actions"); },
+      header: () => t("ui.actions"),
       cell: ({ row }) => (
         <div className="resource-actions">
           <ResourceAction icon={Cable} label={t("resource.testConnection", { name: row.original.name })}
@@ -161,7 +176,7 @@ export default function Connections() {
         </div>
       ),
     },
-  ];
+  ], [remove.isPending, test.isPending, testingId]);
   return (
     <>
       <Card as="section" className="panel overflow-hidden p-0" aria-busy={query.isFetching}>
@@ -244,7 +259,13 @@ export default function Connections() {
             event.preventDefault();
             setError(null);
             setProbe(null);
-            if (!test.isPending) { setTestingId(testing!.id); test.mutate(); }
+            if (!test.isPending && testing) {
+              setTestingId(testing.id);
+              test.mutate({
+                id: testing.id,
+                password: emptyPassword ? "" : password || undefined,
+              });
+            }
           }}
         >
           <Field

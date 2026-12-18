@@ -842,5 +842,18 @@
   "record.adapterFingerprint": "适配清单 SHA-256",
   "driverPreset.dm": "达梦 / Dameng",
   "connection.dmUrlHint": "使用 jdbc:dm://主机:端口?schema=SCHEMA；路径或 schema 参数表示模式，不是数据库。授权 schema 填写实际名称（保留带引号名称的大小写）。",
-  "adapter.dmQualification": "项目正式维护的适配。登记组合仅为 DM DBMS 8.1.3.162＋驱动 8.1.3.62、模式 0、Java 21；不代表厂商认证或全部 JDBC 用例通过。旧驱动记录、清理证据及未解决项见数据库验证记录。"
+  "adapter.dmQualification": "项目正式维护的适配。登记组合仅为 DM DBMS 8.1.3.162＋驱动 8.1.3.62、模式 0、Java 21；不代表厂商认证或全部 JDBC 用例通过。旧驱动记录、清理证据及未解决项见数据库验证记录。",
+  "ui.skipToContent": "跳到主要内容",
+  "ui.liveUpdatesDisconnected": "实时更新已断开 · 已切换轮询",
+  "ui.unexpectedErrorTitle": "页面出现异常",
+  "ui.unexpectedErrorDescription": "页面渲染时发生意外错误，请刷新页面或返回工作台。",
+  "ui.reloadPage": "刷新页面",
+  "ui.returnDashboard": "返回工作台",
+  "selection.budgetInvalid": "请输入 60 到 7200 之间的整数秒数。",
+  "selection.noMatchingCases": "没有匹配的测试用例",
+  "selection.noMatchingCasesHint": "请尝试其他关键词，或清空搜索框以查看全部可用模块。",
+  "selection.clearSearch": "清空搜索",
+  "results.noMatchingCases": "没有符合筛选条件的用例结果",
+  "results.noMatchingCasesHint": "请清除状态或模块筛选以查看全部已记录结果。",
+  "results.clearFilters": "清除筛选"
 }

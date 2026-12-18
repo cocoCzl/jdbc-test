@@ -50,7 +50,7 @@ export function Dialog({
             {description}
           </Primitive.Description>
           <div className="jdbc-dialog-body">{children}</div>
-          <Primitive.Close data-size="icon-sm" data-variant="ghost" className="jdbc-button absolute right-4 top-4 text-muted-foreground">
+          <Primitive.Close data-size="icon-sm" data-variant="ghost" className="jdbc-button jdbc-dialog-close absolute right-4 top-4 text-muted-foreground">
             <X className="size-5" />
             <span className="sr-only">{t("ui.closeDialog")}</span>
           </Primitive.Close>

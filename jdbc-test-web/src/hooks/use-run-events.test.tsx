@@ -213,4 +213,44 @@ describe("EventSource lifecycle", () => {
     });
     expect(TestEventSource.instances).toHaveLength(0);
   });
+  it("throttles rapid case.finished invalidations and flushes a trailing refresh", () => {
+    vi.useFakeTimers();
+    try {
+      const { source, client } = setup();
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      act(() => {
+        source.emit("case.finished", { runId: run.id, scenarioId: "case.1" });
+        source.emit("case.finished", { runId: run.id, scenarioId: "case.2" });
+        source.emit("case.finished", { runId: run.id, scenarioId: "case.3" });
+      });
+      expect(invalidate).toHaveBeenCalledTimes(1);
+      act(() => {
+        vi.advanceTimersByTime(1500);
+      });
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("reports disconnected on terminal EventSource.CLOSED and resets state when run id changes", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const secondRun = { ...run, id: "run-2" };
+    client.setQueryData(runsKeys.detail(run.id), run);
+    client.setQueryData(runsKeys.detail(secondRun.id), secondRun);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result, rerender } = renderHook(
+      ({ target }) => useRunEvents(target.id, target),
+      { initialProps: { target: run }, wrapper },
+    );
+    const firstSource = TestEventSource.instances[0] as TestEventSource & { readyState?: number };
+    act(() => firstSource.onopen?.());
+    expect(result.current).toBe("live");
+    firstSource.readyState = 2;
+    act(() => firstSource.onerror?.());
+    expect(result.current).toBe("disconnected");
+    rerender({ target: secondRun });
+    expect(result.current).toBe("connecting");
+  });
 });

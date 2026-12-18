@@ -104,7 +104,7 @@
 
 @layer components {
   .tone-active { --tone: var(--primary); }
-  .tone-success { --tone: var(--success); }
+  .tone-success { --tone: var(--success-text); }
   .tone-danger { --tone: var(--danger); }
   .tone-warning { --tone: var(--warning); }
   .tone-neutral { --tone: var(--neutral); }

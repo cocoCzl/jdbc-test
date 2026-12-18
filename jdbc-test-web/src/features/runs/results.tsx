@@ -68,21 +68,45 @@ export function FailureDetail({
     </Dialog>
   );
 }
+export type ResultsFilterState = {
+  page: number;
+  status: ResultStatus | "";
+  moduleId: string;
+  sort: string;
+};
+
 export default function Results({
   id,
   modules,
   initialStatus = "",
+  state,
+  onStateChange,
 }: {
   id: string;
   modules: string[];
   initialStatus?: ResultStatus | "";
+  state?: ResultsFilterState;
+  onStateChange?: (next: ResultsFilterState) => void;
 }) {
   useTranslation();
-  const [page, setPage] = useState(0);
-  const [status, setStatus] = useState<ResultStatus | "">(initialStatus);
-  const [moduleId, setModule] = useState("");
-  const [sort, setSort] = useState("scenarioId,asc");
+  const [localState, setLocalState] = useState<ResultsFilterState>({
+    page: 0,
+    status: initialStatus,
+    moduleId: "",
+    sort: "scenarioId,asc",
+  });
+  const current = state ?? localState;
+  const updateState = onStateChange ?? setLocalState;
+  const { page, status, moduleId, sort } = current;
+  const setPage = (nextPage: number) => updateState({ ...current, page: nextPage });
+  const setStatus = (nextStatus: ResultStatus | "") =>
+    updateState({ ...current, status: nextStatus, page: 0 });
+  const setModule = (nextModule: string) =>
+    updateState({ ...current, moduleId: nextModule, page: 0 });
+  const setSort = (nextSort: string) =>
+    updateState({ ...current, sort: nextSort, page: 0 });
   const [selected, setSelected] = useState<CaseResult | null>(null);
+  const hasFilters = Boolean(status || moduleId);
   const params = {
     page,
     size: 20,
@@ -131,10 +155,7 @@ export default function Results({
             aria-label={t("ui.filterResultStatus")}
 
             value={status}
-            onValueChange={(value) => {
-              setStatus(value as ResultStatus | "");
-              setPage(0);
-            }}
+            onValueChange={(value) => setStatus(value as ResultStatus | "")}
           >
             <option value="">{t("ui.allResults")}</option>
             {Object.entries(resultPresentation).map(([value, item]) => (
@@ -149,10 +170,7 @@ export default function Results({
             aria-label={t("ui.filterResultModule")}
 
             value={moduleId}
-            onValueChange={(value) => {
-              setModule(value);
-              setPage(0);
-            }}
+            onValueChange={setModule}
           >
             <option value="">{t("ui.allModules")}</option>
             {modules.map((module) => (
@@ -165,10 +183,7 @@ export default function Results({
             aria-label={t("ui.sortResults")}
 
             value={sort}
-            onValueChange={(value) => {
-              setSort(value);
-              setPage(0);
-            }}
+            onValueChange={setSort}
           >
             <option value="scenarioId,asc">{t("ui.scenarioAZ")}</option>
             <option value="durationMs,desc">{t("ui.longestFirst")}</option>
@@ -189,8 +204,22 @@ export default function Results({
             className="run-case-table"
             empty={
               <EmptyState
-                title={t("ui.noCaseResultsYet")}
-                description={t("ui.casesAppearAsTheWorkerCompletesThem")}
+                title={hasFilters ? t("results.noMatchingCases") : t("ui.noCaseResultsYet")}
+                description={
+                  hasFilters
+                    ? t("results.noMatchingCasesHint")
+                    : t("ui.casesAppearAsTheWorkerCompletesThem")
+                }
+                action={
+                  hasFilters ? (
+                    <Button
+                      variant="outline"
+                      onClick={() => updateState({ ...current, status: "", moduleId: "", page: 0 })}
+                    >
+                      {t("results.clearFilters")}
+                    </Button>
+                  ) : undefined
+                }
               />
             }
           />

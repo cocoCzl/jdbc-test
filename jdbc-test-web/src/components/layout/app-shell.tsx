@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { GlassSurface } from "./GlassSurface";
 import { LanguageSelector } from "./language-selector";
 import { ThemeToggle } from "./theme-toggle";
@@ -6,6 +7,8 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { Cable, Database, LayoutDashboard, Play, Terminal, ChevronDown } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Loading } from "@/components/common";
 const links = [
   { to: "/", key: "ui.dashboard", icon: LayoutDashboard },
   { to: "/drivers", key: "ui.drivers", icon: Database },
@@ -17,7 +20,8 @@ export function AppShell() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const active = links.find(link => link.to === pathname) ?? links.find(link => link.to !== "/" && pathname.startsWith(link.to)) ?? links[0];
-  return <div className="jdbc-app min-h-screen"><div className="jdbc-frame">
+  return <TooltipProvider><div className="jdbc-app min-h-screen"><div className="jdbc-frame">
+    <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-card focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg">{t("ui.skipToContent")}</a>
     <header className="jdbc-header">
       <Link to="/" className="jdbc-brand"><span className="jdbc-brand-icon"><Database className="size-5" /></span>jdbc-test</Link>
       <div className="flex items-center gap-5"><LanguageSelector /><ThemeToggle /></div>
@@ -37,7 +41,11 @@ export function AppShell() {
           </DropdownMenu.Root>
         </div>
       </nav>
-      <main className="page-enter min-w-0"><Outlet /></main>
+      <main id="main-content" tabIndex={-1} className="page-enter min-w-0">
+        <Suspense fallback={<Loading />}>
+          <Outlet />
+        </Suspense>
+      </main>
     </div>
-  </div></div>;
+  </div></div></TooltipProvider>;
 }

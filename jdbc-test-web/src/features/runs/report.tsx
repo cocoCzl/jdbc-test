@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { moduleName, profileName } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { runsApi, runsKeys } from "@/api/runs";
 import type { CaseResult, Run } from "@/types/api";
@@ -32,6 +32,10 @@ export default function Report({ run }: { run: Run }) {
     queryFn: ({ signal }) => runsApi.rawReport(run.id, signal),
     enabled: rawOpen,
   });
+  const rawJson = useMemo(
+    () => (raw.data !== undefined ? JSON.stringify(raw.data, null, 2) : ""),
+    [raw.data],
+  );
   const databaseEvidence = typeof raw.data === "object" && raw.data !== null &&
     "source" in raw.data && raw.data.source === "PERSISTED_WORKER_EVENTS";
   const preservedHistoryCopy = document.querySelector('meta[name="jdbc-environment"]')?.getAttribute("content") === "history-copy";
@@ -182,7 +186,7 @@ export default function Report({ run }: { run: Run }) {
               className="mb-4"
               onClick={() => {
                 const url = URL.createObjectURL(
-                  new Blob([JSON.stringify(raw.data, null, 2)], {
+                  new Blob([rawJson], {
                     type: "application/json",
                   }),
                 );
@@ -190,12 +194,12 @@ export default function Report({ run }: { run: Run }) {
                 anchor.href = url;
                 anchor.download = `jdbc-test-${run.id}${databaseEvidence ? "-database-evidence" : ""}.json`;
                 anchor.click();
-                URL.revokeObjectURL(url);
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
             >
               {t(databaseEvidence ? "report.downloadDatabaseEvidence" : "ui.downloadJSON")}</Button>
             <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-background p-4 font-mono text-xs">
-              {JSON.stringify(raw.data, null, 2)}
+              {rawJson}
             </pre>
           </>
         )}

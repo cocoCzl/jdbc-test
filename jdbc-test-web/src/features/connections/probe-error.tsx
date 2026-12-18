@@ -1,8 +1,9 @@
-import { t } from "i18next";
+import { useTranslation } from "react-i18next";
 import { ApiError } from "@/api/client";
 import { FormError } from "@/components/common";
 
 export function ProbeError({ error }: { error: string | Error | null }) {
+  const { t } = useTranslation();
   const fields = error instanceof ApiError ? error.properties : {};
   const details = Array.isArray(fields.diagnostics) ? fields.diagnostics : [];
   return <div className="min-w-0 space-y-2">

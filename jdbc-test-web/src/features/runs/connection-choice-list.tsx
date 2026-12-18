@@ -1,4 +1,4 @@
-import { t } from "i18next";
+import { useTranslation } from "react-i18next";
 import type { Connection } from "@/types/api";
 import { JdbcUrl } from "@/components/jdbc-url";
 import { StatusBadge } from "@/components/common";
@@ -11,6 +11,7 @@ export function ConnectionChoiceList({ items, selectedId, onSelect }: {
   selectedId?: string;
   onSelect: (connection: Connection) => void;
 }) {
+  const { t } = useTranslation();
   return <div role="radiogroup" aria-label={t("ui.chooseAConnection")} className="run-connection-list">
     {items.map(item => <div key={item.id} data-selected={selectedId === item.id} className="run-connection-row"
       onClick={event => {

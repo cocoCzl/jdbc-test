@@ -156,6 +156,10 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
       size="icon-sm"
       aria-label={t("common.copy", { label })}
       onClick={() => {
+        if (!navigator.clipboard?.writeText) {
+          toast.error(t("ui.clipboardUnavailable"));
+          return;
+        }
         void navigator.clipboard.writeText(value).then(
           () => toast.success(t("common.copied", { label })),
           () => toast.error(t("ui.clipboardUnavailable")),

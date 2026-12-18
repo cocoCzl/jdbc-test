@@ -122,7 +122,7 @@ function Editor({ connection }: { connection?: Connection }) {
         : connectionsApi.create(input);
     },
     onSuccess: (result) => {
-      setPassword(""); setEmptyPassword(false);
+      setPassword(""); setEmptyPassword(false); setClearSavedPassword(false);
       toast.success(connection ? t("ui.connectionUpdated") : t("ui.connectionCreated"));
       void client.invalidateQueries({ queryKey: connectionsKeys.all });
       navigate(`/connections/${result.id}`);
@@ -392,6 +392,7 @@ function Editor({ connection }: { connection?: Connection }) {
 }
 
 export default function ConnectionForm() {
+  useTranslation();
   const { id } = useParams();
   const query = useQuery({
     queryKey: connectionsKeys.detail(id ?? ""),

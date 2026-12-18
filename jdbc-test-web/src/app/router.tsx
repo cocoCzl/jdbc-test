@@ -1,18 +1,23 @@
+import { lazy } from "react";
 import { NotFound } from "@/components/not-found";
+import { RouteErrorBoundary } from "@/components/route-error-boundary";
 import { createBrowserRouter, Outlet } from "react-router-dom";
 import { AppShell } from "@/components/layout/app-shell";
 import Dashboard from "@/features/dashboard/dashboard";
 import Drivers from "@/features/drivers/drivers";
-import DriverForm from "@/features/drivers/driver-form";
-import DriverDetail from "@/features/drivers/driver-detail";
 import Connections from "@/features/connections/connections";
-import ConnectionForm from "@/features/connections/connection-form";
 import Runs from "@/features/runs/runs";
-import NewRun from "@/features/runs/new-run";
-import RunDetail from "@/features/runs/run-detail";
+
+const DriverForm = lazy(() => import("@/features/drivers/driver-form"));
+const DriverDetail = lazy(() => import("@/features/drivers/driver-detail"));
+const ConnectionForm = lazy(() => import("@/features/connections/connection-form"));
+const NewRun = lazy(() => import("@/features/runs/new-run"));
+const RunDetail = lazy(() => import("@/features/runs/run-detail"));
+
 export const routes = [
   {
     element: <AppShell />,
+    errorElement: <RouteErrorBoundary />,
     children: [
       {
         element: (

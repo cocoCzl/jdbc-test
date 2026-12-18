@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { EmptyState } from "@/components/common";
 import { moduleName } from "@/lib/presentation";
-import type { Catalog } from "@/types/api";
+import type { Catalog, CatalogScenario } from "@/types/api";
+
+const CATEGORIES = ["STANDARD_JDBC", "VENDOR_EXTENSION"] as const;
 
 export function TestSelection({ catalog, selected, onChange }: {
   catalog: Catalog; selected: Set<string>; onChange: (value: Set<string>) => void;
@@ -11,6 +15,41 @@ export function TestSelection({ catalog, selected, onChange }: {
   useTranslation();
   const [search, setSearch] = useState("");
   const needle = search.trim().toLocaleLowerCase();
+  const grouped = useMemo(() => {
+    return CATEGORIES.map(category => {
+      const byModule = new Map<string, CatalogScenario[]>();
+      let total = 0;
+      for (const item of catalog.scenarios) {
+        if ((item.category ?? "STANDARD_JDBC") !== category) continue;
+        total++;
+        const bucket = byModule.get(item.moduleId);
+        if (bucket) bucket.push(item);
+        else byModule.set(item.moduleId, [item]);
+      }
+      const modules = catalog.modules
+        .map(module => ({ module, all: byModule.get(module.id) ?? [] }))
+        .filter(entry => entry.all.length > 0);
+      return { category, total, modules };
+    }).filter(group => group.total > 0);
+  }, [catalog]);
+
+  const filtered = useMemo(() => {
+    return grouped.map(group => ({
+      ...group,
+      modules: group.modules
+        .map(entry => ({
+          ...entry,
+          visible: needle
+            ? entry.all.filter(item =>
+                `${item.id} ${item.displayName} ${entry.module.name}`.toLocaleLowerCase().includes(needle))
+            : entry.all,
+        }))
+        .filter(entry => entry.visible.length > 0),
+    }));
+  }, [grouped, needle]);
+
+  const hasVisibleModules = filtered.some(group => group.modules.length > 0);
+
   function toggle(ids: string[], checked: boolean) {
     const next = new Set(selected);
     ids.forEach(id => { if (checked) next.add(id); else next.delete(id); });
@@ -19,8 +58,8 @@ export function TestSelection({ catalog, selected, onChange }: {
   return <div className="space-y-4">
     <p className="text-sm text-muted-foreground">{t("selection.scopeHint")}</p>
     <label className="block max-w-xl text-sm">{t("selection.search")}
-      <input type="search" value={search} onChange={event => setSearch(event.target.value)}
-        className="mt-2 w-full rounded-md border bg-background p-2" />
+      <Input type="search" value={search} onChange={event => setSearch(event.target.value)}
+        className="mt-2" />
     </label>
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" onClick={() => onChange(new Set(catalog.scenarios.map(item => item.id)))}>{t("selection.all")}</Button>
@@ -28,16 +67,24 @@ export function TestSelection({ catalog, selected, onChange }: {
       <Button variant="ghost" size="sm" onClick={() => onChange(new Set(catalog.scenarios.map(item => item.id)))}>{t("selection.restore")}</Button>
       <span className="text-xs text-muted-foreground">{t("selection.batchHint")}</span>
     </div>
-    {(["STANDARD_JDBC", "VENDOR_EXTENSION"] as const).map(category => {
-      const rows = catalog.scenarios.filter(item => (item.category ?? "STANDARD_JDBC") === category);
-      if (!rows.length) return null;
+    {!hasVisibleModules && needle ? (
+      <EmptyState
+        compact
+        title={t("selection.noMatchingCases")}
+        description={t("selection.noMatchingCasesHint")}
+        action={
+          <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+            {t("selection.clearSearch")}
+          </Button>
+        }
+      />
+    ) : null}
+    {filtered.map(({ category, total, modules }) => {
+      if (!modules.length) return null;
       return <section key={category} className="space-y-3" aria-label={t(`selection.${category}`)}>
-        <h3 className="font-semibold">{t(`selection.${category}`)} <span className="text-muted-foreground">({rows.length})</span></h3>
+        <h3 className="font-semibold">{t(`selection.${category}`)} <span className="text-muted-foreground">({total})</span></h3>
         <div className="test-module-grid">
-          {catalog.modules.map(module => {
-            const all = rows.filter(item => item.moduleId === module.id);
-            const visible = all.filter(item => `${item.id} ${item.displayName} ${module.name}`.toLocaleLowerCase().includes(needle));
-            if (!visible.length) return null;
+          {modules.map(({ module, all, visible }) => {
             const count = all.filter(item => selected.has(item.id)).length;
             const label = moduleName(module.id, module.name);
             return <div key={module.id} className="rounded-xl border p-3">
