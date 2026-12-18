@@ -78,10 +78,13 @@ final class DriverService {
                     return response(entity, records);
                 });
             } catch (DataIntegrityViolationException exception) {
-                storage.deleteDriver(entity.getId());
+                cleanupStoredDriver(entity.getId());
                 JdbcDriverPackageEntity existing = packages.findByPackageFingerprint(fingerprint)
                     .orElse(null);
                 throw duplicate(existing == null ? null : existing.getId());
+            } catch (RuntimeException | Error failure) {
+                cleanupStoredDriver(entity.getId());
+                throw failure;
             }
         } catch (IOException exception) {
             throw new DriverException(HttpStatus.INTERNAL_SERVER_ERROR, "DRIVER_STORAGE_ERROR",
@@ -113,6 +116,10 @@ final class DriverService {
                 "Invalid sort direction");
         }
         var result = packages.findAll(PageRequest.of(page, size, Sort.by(direction, parts[0])));
+        if (result.isEmpty()) {
+            return new DriverPageResponse(List.of(), result.getNumber(), result.getSize(),
+                result.getTotalElements(), result.getTotalPages());
+        }
         var byDriver = artifacts.findByDriver_IdIn(result.getContent().stream()
             .map(JdbcDriverPackageEntity::getId).toList()).stream()
             .collect(java.util.stream.Collectors.groupingBy(item -> item.getDriver().getId()));
@@ -240,6 +247,14 @@ final class DriverService {
         return packages.findById(id).orElseThrow(
             () -> new DriverException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND",
                 "Driver was not found"));
+    }
+
+    private void cleanupStoredDriver(UUID id) {
+        try {
+            storage.deleteDriver(id);
+        } catch (IOException cleanupFailure) {
+            LOG.warn("Driver storage rollback failed for {}", id);
+        }
     }
 
     private static DriverException duplicate(UUID id) {

@@ -16,6 +16,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api/runs")
 final class TestRunController {
 
+    private static final long MAX_REPORT_BYTES = 32L * 1024 * 1024;
     private final TestRunService service;
     private final RunEventPublisher events;
     private final DriverStorageProperties storage;
@@ -99,8 +100,7 @@ final class TestRunController {
                 evidence.put("cleanupState", "UNKNOWN_OR_NO_CREATE_INTENT_RECORDED");
             }
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                .body(com.jdbctest.server.security.JdbcUrlSanitizer.sanitizeJson(
-                        new tools.jackson.databind.ObjectMapper().writeValueAsString(evidence))
+                .body(com.jdbctest.server.security.JdbcUrlSanitizer.sanitizeToJson(evidence)
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         service.report(id);
@@ -111,6 +111,10 @@ final class TestRunController {
             throw new RunException(org.springframework.http.HttpStatus.NOT_FOUND,
                 "REPORT_NOT_FOUND",
                 "Report artifact was not found");
+        }
+        if (Files.size(path) > MAX_REPORT_BYTES) {
+            throw new RunException(org.springframework.http.HttpStatus.UNPROCESSABLE_CONTENT,
+                "REPORT_INCONSISTENT", "Report artifact exceeds size limit");
         }
         try {
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(

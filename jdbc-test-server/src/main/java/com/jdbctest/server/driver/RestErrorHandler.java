@@ -76,7 +76,12 @@ final class RestErrorHandler {
             LOG.debug("Client disconnected; no response body can be written");
             return null;
         }
-        LOG.error("Unexpected REST error ({})", exception.getClass().getName());
+        String safeMessage = com.jdbctest.server.security.JdbcUrlSanitizer.sanitize(
+            exception.getMessage());
+        StackTraceElement[] frames = exception.getStackTrace();
+        String origin = frames.length > 0 ? frames[0].toString() : "unknown";
+        LOG.error("Unexpected REST error ({}) at {}: {}", exception.getClass().getName(), origin,
+            safeMessage == null ? "" : safeMessage);
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
             "Unexpected server error",
             java.util.Map.of());

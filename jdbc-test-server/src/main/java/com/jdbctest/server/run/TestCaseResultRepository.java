@@ -37,4 +37,7 @@ public interface TestCaseResultRepository extends JpaRepository<TestCaseResultEn
         TestCaseResultStatus status, String moduleId, Pageable pageable);
 
     List<TestCaseResultEntity> findByRun_Id(UUID runId);
+
+    List<TestCaseResultEntity> findByRun_IdAndStatusIn(UUID runId,
+        java.util.Collection<TestCaseResultStatus> statuses);
 }

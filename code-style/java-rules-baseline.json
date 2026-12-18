@@ -199,7 +199,6 @@
     ["jdbc-test-suite/src/test/java/com/jdbctest/extension/VendorDataSourcesTest.java", "wildcard-import", "", "import static org.junit.jupiter.api.Assertions.*;", 1],
     ["jdbc-test-worker/src/main/java/com/jdbctest/worker/WorkerExecutionEvidence.java", "wildcard-import", "", "import java.util.*;", 1],
     ["jdbc-test-worker/src/main/java/com/jdbctest/worker/WorkerExecutionEvidence.java", "wildcard-import", "", "import org.junit.platform.launcher.*;", 1],
-    ["jdbc-test-worker/src/main/java/com/jdbctest/worker/WorkerMain.java", "empty-catch", "WorkerMain/writeConfig(Path,WorkerRunRequest)", "UnsupportedOperationException ignored", 1],
     ["jdbc-test-worker/src/test/java/com/jdbctest/extension/ObjectIsolationIT.java", "wildcard-import", "", "import java.sql.*;", 1],
     ["jdbc-test-worker/src/test/java/com/jdbctest/extension/ObjectIsolationIT.java", "wildcard-import", "", "import static org.junit.jupiter.api.Assertions.*;", 1],
     ["jdbc-test-worker/src/test/java/com/jdbctest/extension/ProcessReadinessTest.java", "wildcard-import", "", "import static org.junit.jupiter.api.Assertions.*;", 1],

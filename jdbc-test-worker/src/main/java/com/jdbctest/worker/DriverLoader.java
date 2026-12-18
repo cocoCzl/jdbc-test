@@ -27,14 +27,22 @@ final class DriverLoader {
                 urls[i] = path.toUri().toURL();
             }
             URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader());
-            Class<?> type = Class.forName(request.driverClass(), true, loader);
-            if (!Driver.class.isAssignableFrom(type)) {
-                loader.close();
-                throw new IllegalArgumentException(
-                    "Driver class is not java.sql.Driver: " + request.driverClass());
+            try {
+                Class<?> type = Class.forName(request.driverClass(), true, loader);
+                if (!Driver.class.isAssignableFrom(type)) {
+                    throw new IllegalArgumentException(
+                        "Driver class is not java.sql.Driver: " + request.driverClass());
+                }
+                Driver driver = (Driver) type.getDeclaredConstructor().newInstance();
+                return new LoadedDriver(loader, driver);
+            } catch (Throwable failure) {
+                try {
+                    loader.close();
+                } catch (Exception closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
             }
-            Driver driver = (Driver) type.getDeclaredConstructor().newInstance();
-            return new LoadedDriver(loader, driver);
         } catch (IllegalArgumentException exception) {
             throw exception;
         } catch (Exception exception) {

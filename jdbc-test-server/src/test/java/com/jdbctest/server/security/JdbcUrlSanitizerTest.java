@@ -104,4 +104,21 @@ class JdbcUrlSanitizerTest {
             report.path("rows").get(0).path("stackTrace").asString());
         assertEquals(safe, JdbcUrlSanitizer.sanitizeJson(safe));
     }
+
+    @Test
+    void treeAndObjectSanitizationRedactNestedSecretsWithoutRoundTrips() {
+        String source = "{\"jdbcUrl\":\"jdbc:postgresql://host/db?password=topsecret\",\"nested\":{\"apiKey\":\"k-123\",\"safe\":42}}";
+        var tree = JdbcUrlSanitizer.sanitizeTree(source);
+        assertEquals("jdbc:postgresql://host/db?password=[REDACTED]",
+            tree.path("jdbcUrl").asString());
+        assertEquals("[REDACTED]", tree.path("nested").path("apiKey").asString());
+        assertEquals(42, tree.path("nested").path("safe").asInt());
+
+        String serialized = JdbcUrlSanitizer.sanitizeToJson(java.util.Map.of(
+            "password", "topsecret",
+            "url", "jdbc:mysql://host/db?password=topsecret&ssl=true"));
+        assertFalse(serialized.contains("topsecret"));
+        assertTrue(serialized.contains("\"[REDACTED]\""));
+        assertTrue(serialized.contains("password=[REDACTED]&ssl=true"));
+    }
 }

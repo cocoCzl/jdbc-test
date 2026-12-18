@@ -303,9 +303,9 @@ final class TestRunService {
                 throw problem(HttpStatus.CONFLICT, "RUN_NOT_FINISHED", "Run has not finished");
             }
             return new RunReportResponse(response(run, moduleIds(id)),
-                results.findByRun_Id(id).stream()
-                    .filter(item -> item.getStatus() == TestCaseResultStatus.FAILED
-                        || item.getStatus() == TestCaseResultStatus.ABORTED).map(this::result)
+                results.findByRun_IdAndStatusIn(id,
+                        List.of(TestCaseResultStatus.FAILED, TestCaseResultStatus.ABORTED)).stream()
+                    .map(this::result)
                     .toList());
         });
     }
@@ -345,15 +345,6 @@ final class TestRunService {
         String password = encryption.decrypt(value.getEncryptedPassword());
         credentials.delete(value);
         return password;
-    }
-
-    /** Historical data is read as evidence, never revalidated or executed as a current package. */
-    private tools.jackson.databind.JsonNode frozenSqlPackage(TestRunEntity run) {
-        if (run.getExecutionInput() == null) {
-            return null;
-        }
-        return mapper.readTree(
-            JdbcUrlSanitizer.sanitizeJson(run.getExecutionInput())).get("sqlPackage");
     }
 
     private ResolvedSelection resolve(CreateTestRunRequest request,
@@ -472,7 +463,7 @@ final class TestRunService {
     private TestRunResponse response(TestRunView run, List<String> moduleIds, ExecutionAccounting accounting,
         java.util.Map<String, Long> contracts, boolean summary, String executionInput) {
         var input = executionInput == null ? mapper.createObjectNode()
-            : mapper.readTree(JdbcUrlSanitizer.sanitizeJson(executionInput));
+            : JdbcUrlSanitizer.sanitizeTree(executionInput);
         Long duration = run.getStartedAt() == null ? null : Duration.between(run.getStartedAt(),
             run.getFinishedAt() == null ? Instant.now() : run.getFinishedAt()).toMillis();
         return new TestRunResponse(run.getId(), run.getEventSequence(), run.getStatus(), run.getProfile(),
@@ -561,8 +552,8 @@ final class TestRunService {
     @SuppressWarnings("unchecked")
     private List<java.util.Map<String, Object>> issueSnapshot(TestRunView run) {
         return run.getExecutionIssues() == null ? List.of()
-            : mapper.readValue(
-                JdbcUrlSanitizer.sanitizeJson(run.getExecutionIssues()), List.class);
+            : mapper.convertValue(JdbcUrlSanitizer.sanitizeTree(run.getExecutionIssues()),
+                List.class);
     }
 
     java.util.Map<String, Object> evidenceReport(UUID id) {
@@ -575,6 +566,8 @@ final class TestRunService {
                 throw problem(HttpStatus.CONFLICT, "RUN_NOT_FINISHED", "Run has not finished");
             }
             var value = response(run, moduleIds(id));
+            var frozenInput = run.getExecutionInput() == null ? mapper.createObjectNode()
+                : JdbcUrlSanitizer.sanitizeTree(run.getExecutionInput());
             java.util.Map<String, Object> report = new java.util.LinkedHashMap<>();
             report.put("report_schema_version", "2.0.0");
             report.put("runId", id);
@@ -597,13 +590,9 @@ final class TestRunService {
             report.put("cleanupEvidence", value.cleanupEvidence());
             report.put("runStatus", run.getStatus());
             report.put("terminationReason", reason);
-            report.put("scope",
-                mapper.readTree(run.getExecutionInput())
-                    .path("scope"));
+            report.put("scope", frozenInput.path("scope"));
             report.put("objectPrefix", value.executionScope().get("objectPrefix"));
-            report.put("dataSources",
-                mapper.readTree(run.getExecutionInput())
-                    .path("dataSources"));
+            report.put("dataSources", frozenInput.path("dataSources"));
             report.put("metadataEvidence", run.getMetadataEvidence() == null
                 ? java.util.Map.of("status", "UNKNOWN")
                 : mapper.readTree(run.getMetadataEvidence()));
@@ -614,12 +603,8 @@ final class TestRunService {
                 report.put("sqlPackageOrigin", "LOCAL");
                 report.put("sqlComparisonSupported", false);
             }
-            report.put("adapterExecution",
-                mapper.readTree(run.getExecutionInput())
-                    .path("adapterExecution"));
-            report.put("capabilities",
-                mapper.readTree(run.getExecutionInput())
-                    .path("capabilities"));
+            report.put("adapterExecution", frozenInput.path("adapterExecution"));
+            report.put("capabilities", frozenInput.path("capabilities"));
             report.put("accounting", accounting);
             report.put("selectionSnapshot", value.selectionSnapshot());
             report.put("contractSummary", value.contractSummary());
@@ -670,7 +655,7 @@ final class TestRunService {
             return new java.util.LinkedHashMap<>();
         }
         try {
-            var node = mapper.readTree(JdbcUrlSanitizer.sanitizeJson(raw));
+            var node = JdbcUrlSanitizer.sanitizeTree(raw);
             if (node != null && node.isObject()) {
                 return mapper.convertValue(node,
                     new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() { });

@@ -29,6 +29,12 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 final class TestRunExecutor {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(
+        TestRunExecutor.class);
+    private static final long MAX_REPORT_BYTES = 32L * 1024 * 1024;
+    private static final int MAX_DISPLAY_NAME_LENGTH = 500;
+    private static final int MAX_MESSAGE_LENGTH = 4000;
+    private static final int MAX_STACK_TRACE_LENGTH = 12000;
     private final TestRunRepository runs;
     private final TestRunSelectedScenarioRepository selected;
     private final TestRunCredentialRepository credentials;
@@ -45,6 +51,7 @@ final class TestRunExecutor {
     private final RunEventPublisher events;
     private final java.util.Set<UUID> protocolStarted = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Process> active = new ConcurrentHashMap<>();
+    private volatile CachedFingerprint cachedFingerprint;
 
     TestRunExecutor(TestRunRepository runs, TestRunSelectedScenarioRepository selected,
         TestRunCredentialRepository credentials, TestCaseResultRepository results,
@@ -87,9 +94,11 @@ final class TestRunExecutor {
             return;
         }
         Process process = null;
+        Path workspace = null;
         boolean finishedEvent = false;
+        boolean exitRecorded = false;
         try {
-            Path workspace = workspace(runId);
+            workspace = workspace(runId);
             Files.createDirectories(workspace.resolve("report"));
             Files.createDirectories(workspace.resolve("logs"));
             process = start(input, workspace);
@@ -99,8 +108,9 @@ final class TestRunExecutor {
                 return;
             }
             Process actual = process;
+            Path stderrLog = workspace.resolve("logs/worker.log");
             Thread stderr = Thread.ofVirtual()
-                .start(() -> drainStderr(actual, workspace.resolve("logs/worker.log")));
+                .start(() -> drainStderr(actual, stderrLog));
             AtomicReference<JsonNode> terminalEvent = new AtomicReference<>();
             Thread stdout = Thread.ofVirtual().start(() -> {
                 try (BufferedReader reader = actual.inputReader(StandardCharsets.UTF_8)) {
@@ -117,6 +127,11 @@ final class TestRunExecutor {
                     }
                 } catch (IOException | RunException |
                          tools.jackson.core.JacksonException exception) {
+                    fail(runId, "WORKER_PROTOCOL_ERROR");
+                    terminateQuietly(actual);
+                } catch (Exception exception) {
+                    LOG.error("Unexpected error handling worker event for run {} ({}): {}", runId,
+                        exception.getClass().getName(), sanitize(exception.getMessage()));
                     fail(runId, "WORKER_PROTOCOL_ERROR");
                     terminateQuietly(actual);
                 }
@@ -138,6 +153,7 @@ final class TestRunExecutor {
                 run.recordWorkerExit(exitCode);
                 runs.save(run);
             });
+            exitRecorded = true;
             finishedEvent = terminalEvent.get() != null;
             TestRunStatus current = status(runId);
             if (TestRunStateTransitions.terminal(current)) {
@@ -190,21 +206,48 @@ final class TestRunExecutor {
                 fail(runId, "INTERRUPTED");
             }
         } finally {
-            if (process != null && process.isAlive()) {
-                terminateQuietly(process);
+            try {
+                if (process != null && process.isAlive()) {
+                    terminateQuietly(process);
+                }
+            } finally {
+                active.remove(runId);
+                protocolStarted.remove(runId);
             }
-            if (process != null && !process.isAlive()) {
-                int code = process.exitValue();
-                transactions.executeWithoutResult(tx -> {
-                    TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
-                    run.recordWorkerExit(code);
-                    runs.save(run);
-                });
+            if (workspace != null) {
+                try {
+                    Files.deleteIfExists(workspace.resolve("temp/config.json"));
+                } catch (IOException exception) {
+                    LOG.warn("Unable to remove temporary worker config for run {}", runId);
+                }
             }
-            active.remove(runId);
-            protocolStarted.remove(runId);
-            cleanup(runId);
-            if (TestRunStateTransitions.terminal(status(runId))) {
+            if (!exitRecorded && process != null && !process.isAlive()) {
+                try {
+                    int code = process.exitValue();
+                    transactions.executeWithoutResult(tx -> {
+                        TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
+                        run.recordWorkerExit(code);
+                        runs.save(run);
+                    });
+                } catch (Exception exception) {
+                    LOG.warn("Unable to record worker exit code for run {} ({})", runId,
+                        exception.getClass().getName());
+                }
+            }
+            try {
+                cleanup(runId);
+            } catch (Exception exception) {
+                LOG.warn("Unable to clean run credentials for run {} ({})", runId,
+                    exception.getClass().getName());
+            }
+            boolean completeEvents = true;
+            try {
+                completeEvents = TestRunStateTransitions.terminal(status(runId));
+            } catch (Exception exception) {
+                LOG.warn("Unable to verify terminal state for run {} ({})", runId,
+                    exception.getClass().getName());
+            }
+            if (completeEvents) {
                 events.complete(runId);
             }
         }
@@ -280,16 +323,39 @@ final class TestRunExecutor {
         return input.frozen().path("budgetMs").asLong(execution.getRunTimeout().toMillis());
     }
 
-    private static String workerFingerprint(Path executable) throws IOException {
+    private String workerFingerprint(Path executable) throws IOException {
+        Path normalized = executable.toAbsolutePath().normalize();
+        var attrs = Files.readAttributes(normalized,
+            java.nio.file.attribute.BasicFileAttributes.class);
+        CachedFingerprint current = cachedFingerprint;
+        if (current != null && current.matches(normalized, attrs.size(), attrs.lastModifiedTime(),
+            attrs.fileKey())) {
+            return current.sha256();
+        }
         try {
             var digest = java.security.MessageDigest.getInstance("SHA-256");
-            try (var stream = new java.security.DigestInputStream(Files.newInputStream(executable),
+            try (var stream = new java.security.DigestInputStream(Files.newInputStream(normalized),
                 digest)) {
                 stream.transferTo(OutputStream.nullOutputStream());
             }
-            return java.util.HexFormat.of().formatHex(digest.digest());
+            String sha256 = java.util.HexFormat.of().formatHex(digest.digest());
+            cachedFingerprint = new CachedFingerprint(normalized, attrs.size(),
+                attrs.lastModifiedTime(), attrs.fileKey(), sha256);
+            return sha256;
         } catch (java.security.NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private record CachedFingerprint(Path path, long size,
+        java.nio.file.attribute.FileTime lastModifiedTime, Object fileKey, String sha256) {
+
+        private boolean matches(Path otherPath, long otherSize,
+            java.nio.file.attribute.FileTime otherMtime, Object otherFileKey) {
+            return size == otherSize
+                && path.equals(otherPath)
+                && java.util.Objects.equals(lastModifiedTime, otherMtime)
+                && java.util.Objects.equals(fileKey, otherFileKey);
         }
     }
 
@@ -353,9 +419,6 @@ final class TestRunExecutor {
                 "WORKER_PROTOCOL_ERROR", "Worker runId does not match");
         }
         String type = required(event, "type");
-        if (TestRunStateTransitions.terminal(status(runId))) {
-            return false;
-        }
         if ("RUN_STARTED".equals(type)) {
             if (event.path("protocolVersion").asInt(0) != 2 || !protocolStarted.add(runId)) {
                 throw protocol("Missing/duplicate protocol v2 start");
@@ -369,6 +432,8 @@ final class TestRunExecutor {
             case "MODULE_STARTED" ->
                 updateCurrent(runId, required(event, "moduleId"), null, "module.started");
             case "CASE_STARTED" -> {
+                String moduleId = required(event, "moduleId");
+                String scenarioId = required(event, "scenarioId");
                 transactions.executeWithoutResult(tx -> {
                     TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
                     if (TestRunStateTransitions.terminal(run.getStatus())) {
@@ -380,9 +445,14 @@ final class TestRunExecutor {
                     }
                     item.started();
                     selected.save(item);
+                    run.setCurrentModule(moduleId);
+                    run.setCurrentTestCase(scenarioId);
+                    runs.save(run);
+                    events.publish(run, "case.started",
+                        Map.of("runId", runId, "moduleId", moduleId, "scenarioId", scenarioId,
+                            "accounting",
+                            ExecutionAccounting.summary(run, selected.summarize(List.of(runId)))));
                 });
-                updateCurrent(runId, required(event, "moduleId"), required(event, "scenarioId"),
-                    "case.started");
             }
             case "EXECUTION_ISSUE" -> transactions.executeWithoutResult(tx -> {
                 TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
@@ -392,16 +462,16 @@ final class TestRunExecutor {
                 if (!"CONTAINER".equals(required(event, "level"))) {
                     throw protocol("Unknown execution issue level");
                 }
-                var issues = run.getExecutionIssues() == null ? mapper.createArrayNode()
-                    : (tools.jackson.databind.node.ArrayNode) mapper.readTree(
-                        run.getExecutionIssues());
-                issues.add(
-                    mapper.readTree(
-                        JdbcUrlSanitizer.sanitizeJson(mapper.writeValueAsString(event))));
+                JsonNode existingIssues = run.getExecutionIssues() == null ? null
+                    : mapper.readTree(run.getExecutionIssues());
+                var issues = existingIssues != null && existingIssues.isArray()
+                    ? (tools.jackson.databind.node.ArrayNode) existingIssues
+                    : mapper.createArrayNode();
+                JsonNode safeIssue = JdbcUrlSanitizer.sanitizeNode(event);
+                issues.add(safeIssue);
                 run.setExecutionIssues(mapper.writeValueAsString(issues));
                 runs.save(run);
-                events.publish(run, "run.issue",
-                    mapper.convertValue(issues.get(issues.size() - 1), Map.class));
+                events.publish(run, "run.issue", mapper.convertValue(safeIssue, Map.class));
             });
             case "METADATA_VALIDATED" -> transactions.executeWithoutResult(tx -> {
                 TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
@@ -411,8 +481,8 @@ final class TestRunExecutor {
                 if (!event.path("metadataEvidence").isObject()) {
                     throw protocol("Missing metadata evidence");
                 }
-                run.setMetadataEvidence(JdbcUrlSanitizer.sanitizeJson(
-                    mapper.writeValueAsString(event.path("metadataEvidence"))));
+                run.setMetadataEvidence(mapper.writeValueAsString(
+                    JdbcUrlSanitizer.sanitizeNode(event.path("metadataEvidence"))));
                 runs.save(run);
             });
             case "CLEANUP_FINISHED" -> transactions.executeWithoutResult(tx -> {
@@ -425,14 +495,15 @@ final class TestRunExecutor {
                     .contains(text(cleanup, "status"))) {
                     throw protocol("Invalid cleanup evidence");
                 }
-                String safe = JdbcUrlSanitizer.sanitizeJson(mapper.writeValueAsString(cleanup));
+                JsonNode safeNode = JdbcUrlSanitizer.sanitizeNode(cleanup);
+                String safe = mapper.writeValueAsString(safeNode);
                 if (run.getCleanupEvidence() != null && !run.getCleanupEvidence().equals(safe)) {
                     throw protocol("Conflicting cleanup evidence");
                 }
                 run.setCleanupEvidence(safe);
                 runs.save(run);
                 events.publish(run, "run.cleanup", Map.of("runId", runId, "cleanupEvidence",
-                    mapper.readValue(safe, Map.class)));
+                    mapper.convertValue(safeNode, Map.class)));
             });
             case "CASE_FINISHED" -> persistCase(runId, event);
             case "RUN_FAILED" -> {
@@ -462,12 +533,13 @@ final class TestRunExecutor {
     private void recordFinalEvent(UUID runId, JsonNode event) {
         transactions.executeWithoutResult(tx -> {
             TestRunEntity run = runs.findForUpdate(runId).orElseThrow();
-            run.recordWorkerFinalEvent(JdbcUrlSanitizer.sanitizeJson(mapper.writeValueAsString(event)));
+            run.recordWorkerFinalEvent(
+                mapper.writeValueAsString(JdbcUrlSanitizer.sanitizeNode(event)));
             String reportedReason = text(event, "terminationReason");
             if (reportedReason != null && reportedReason.length() <= 100) {
                 // Retain the Worker's declaration even when report validation later fails.
                 // It is not a server execution verdict; workerReportValidated remains independent.
-                run.setWorkerTerminationReason(sanitize(reportedReason));
+                run.setWorkerTerminationReason(truncate(sanitize(reportedReason), 100));
             }
             runs.save(run);
         });
@@ -508,15 +580,16 @@ final class TestRunExecutor {
             item.finished(parsed.name());
             selected.save(item);
             TestCaseResultEntity value = new TestCaseResultEntity(run, scenario, module,
-                text(event, "displayName") == null ? scenario
-                    : sanitize(text(event, "displayName")),
+                truncate(text(event, "displayName") == null ? scenario
+                    : sanitize(text(event, "displayName")), MAX_DISPLAY_NAME_LENGTH),
                 parsed);
             value.setExecutionStartedAt(item.getExecutionStartedAt());
             value.setExecutionEvidence(
-                JdbcUrlSanitizer.sanitizeJson(mapper.writeValueAsString(event)));
+                mapper.writeValueAsString(JdbcUrlSanitizer.sanitizeNode(event)));
             value.complete(
                 event.path("durationMs").isNumber() ? event.path("durationMs").asLong() : 0L,
-                sanitize(text(event, "message")), sanitize(text(event, "stackTrace")));
+                truncate(sanitize(text(event, "message")), MAX_MESSAGE_LENGTH),
+                truncate(sanitize(text(event, "stackTrace")), MAX_STACK_TRACE_LENGTH));
             results.save(value);
             run.recordCase(parsed);
             runs.save(run);
@@ -567,7 +640,7 @@ final class TestRunExecutor {
         }
         if (TestRunStateTransitions.terminal(next)) {
             run.markFinished();
-            run.setFailureReason(sanitize(reason));
+            run.setFailureReason(truncate(sanitize(reason), MAX_MESSAGE_LENGTH));
         }
         runs.save(run);
         String name = next == TestRunStatus.SUCCEEDED ? "run.finished"
@@ -591,14 +664,13 @@ final class TestRunExecutor {
     }
 
     private boolean consistent(UUID runId, JsonNode finish, Path artifact) throws IOException {
-        if (!Files.isRegularFile(artifact)) {
+        if (!Files.isRegularFile(artifact) || Files.size(artifact) > MAX_REPORT_BYTES) {
             return false;
         }
         JsonNode report;
         try {
-            String safe = JdbcUrlSanitizer.sanitizeJson(Files.readString(artifact));
-            Files.writeString(artifact, safe);
-            report = mapper.readTree(safe);
+            report = JdbcUrlSanitizer.sanitizeTree(Files.readString(artifact));
+            Files.writeString(artifact, mapper.writeValueAsString(report));
         } catch (tools.jackson.core.JacksonException exception) {
             return false;
         }
@@ -633,14 +705,16 @@ final class TestRunExecutor {
             incomplete.removeAll(completed);
             String reason = text(finish, "terminationReason");
             boolean complete = notRun.isEmpty() && incomplete.isEmpty();
-            boolean hasIssues =
-                run.getExecutionIssues() != null
-                    && mapper.readTree(run.getExecutionIssues()).size() > 0;
-            boolean cleanupSuccess = run.getCleanupEvidence() != null
-                && "SUCCESS".equals(text(mapper.readTree(run.getCleanupEvidence()), "status"));
+            JsonNode recordedIssues = run.getExecutionIssues() == null ? mapper.createArrayNode()
+                : mapper.readTree(run.getExecutionIssues());
+            boolean hasIssues = recordedIssues.size() > 0;
+            JsonNode recordedCleanup = run.getCleanupEvidence() == null ? null
+                : mapper.readTree(run.getCleanupEvidence());
+            boolean cleanupSuccess = recordedCleanup != null
+                && "SUCCESS".equals(text(recordedCleanup, "status"));
             boolean expectedFailure = failed || hasIssues || !complete || started.isEmpty()
                 || !cleanupSuccess;
-            boolean preflightFailure = hasIssues && mapper.readTree(run.getExecutionIssues())
+            boolean preflightFailure = hasIssues && recordedIssues
                 .valueStream().anyMatch(issue -> "PREFLIGHT".equals(text(issue, "phase")));
             String expectedReason =
                 hasIssues ? preflightFailure ? "PREFLIGHT_FAILURE" : "CONTAINER_FAILURE"
@@ -649,8 +723,6 @@ final class TestRunExecutor {
                             : !cleanupSuccess ? "CLEANUP_FAILURE" : "COMPLETED";
             boolean reasonValid = expectedReason.equals(reason) && (complete || hasIssues);
             JsonNode frozen = mapper.readTree(run.getExecutionInput());
-            JsonNode recordedIssues =
-                hasIssues ? mapper.readTree(run.getExecutionIssues()) : mapper.createArrayNode();
             var issuePayloads = mapper.createArrayNode();
             java.util.Set<String> affected = new java.util.HashSet<>();
             for (JsonNode issue : recordedIssues) {
@@ -681,9 +753,9 @@ final class TestRunExecutor {
                 && exactIds(report.path("notRun"), notRun) && exactIds(report.path("incomplete"),
                 incomplete)
                 && report.path("issues").equals(issuePayloads)
-                && (run.getCleanupEvidence() == null ? report.path("cleanupEvidence")
+                && (recordedCleanup == null ? report.path("cleanupEvidence")
                 .isMissingNode()
-                : report.path("cleanupEvidence").equals(mapper.readTree(run.getCleanupEvidence())))
+                : report.path("cleanupEvidence").equals(recordedCleanup))
                 && report.path("scope").equals(frozen.path("scope"))
                 && report.path("objectPrefix").equals(frozen.path("objectPrefix"))
                 && report.path("capabilities").equals(frozen.path("capabilities"))
@@ -720,7 +792,7 @@ final class TestRunExecutor {
             .equals(text(row, "scenarioId")) || !value.getModuleId().equals(text(row, "moduleId"))
             || row.path("durationMs").asLong(-1) != value.getDurationMs()
             || !java.util.Objects.equals(
-            value.getMessage(), text(row, "message"))) {
+            value.getMessage(), truncate(text(row, "message"), MAX_MESSAGE_LENGTH))) {
             return false;
         }
         var stored = (tools.jackson.databind.node.ObjectNode) mapper.readTree(
@@ -788,22 +860,20 @@ final class TestRunExecutor {
         }
     }
 
-    private void terminate(Process process) throws InterruptedException {
-        process.destroy();
-        if (!process.waitFor(execution.getTerminationGracePeriod().toMillis(),
-            TimeUnit.MILLISECONDS)) {
-            process.destroyForcibly();
-            process.waitFor();
-        }
+    private void terminate(Process process) {
+        com.jdbctest.server.driver.WorkerProcessRunner.terminateProcess(process,
+            execution.getTerminationGracePeriod());
     }
 
     private void terminateQuietly(Process process) {
-        try {
-            terminate(process);
-        } catch (InterruptedException exception) {
-            process.destroyForcibly();
-            Thread.currentThread().interrupt();
+        terminate(process);
+    }
+
+    private static String truncate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
         }
+        return value.substring(0, maxLength);
     }
 
     private static String text(JsonNode node, String field) {

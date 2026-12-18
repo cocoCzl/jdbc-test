@@ -23,14 +23,20 @@ public final class CredentialRedactor {
         "(?i)(?<![\\w.])((?:[a-z0-9_.]|%[0-9a-f]{2})++)[\\\"']?\\s*[:=]\\s*");
     private static final Pattern ORACLE = Pattern.compile(
         "(?i)(jdbc:oracle:(?:thin|oci|oci8):)(?!@)([^\\r\\n]*)");
+    private static final Pattern PERCENT_HEX = Pattern.compile("%([0-9a-fA-F]{2})");
 
     private CredentialRedactor() {
     }
 
     public static boolean sensitiveKey(String key) {
-        String decoded = key.replaceAll("(?i)%5f", "_");
-        var encoded = Pattern.compile("%([0-9a-fA-F]{2})").matcher(decoded);
-        var buffer = new StringBuilder();
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+        if (key.indexOf('%') < 0) {
+            return KEYS.contains(key.toLowerCase(Locale.ROOT));
+        }
+        var encoded = PERCENT_HEX.matcher(key);
+        var buffer = new StringBuilder(key.length());
         while (encoded.find()) {
             encoded.appendReplacement(buffer, java.util.regex.Matcher.quoteReplacement(
                 Character.toString((char) Integer.parseInt(encoded.group(1), 16))));
@@ -110,17 +116,35 @@ public final class CredentialRedactor {
             if (Character.isWhitespace(text.charAt(end))) {
                 var next = ASSIGNMENT.matcher(text);
                 next.region(end, text.length());
-                if (next.find() && text.substring(end, next.start()).isBlank()) {
+                if (next.find() && isAllWhitespace(text, end, next.start())) {
                     break;
                 }
                 // A JDBC URL starts a separate diagnostic field.
-                if (text.substring(end).stripLeading().startsWith("jdbc:")) {
+                int nonSpace = skipWhitespace(text, end);
+                if (text.startsWith("jdbc:", nonSpace)) {
                     break;
                 }
             }
             end++;
         }
         return end;
+    }
+
+    private static boolean isAllWhitespace(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (!Character.isWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int skipWhitespace(String text, int from) {
+        int index = from;
+        while (index < text.length() && Character.isWhitespace(text.charAt(index))) {
+            index++;
+        }
+        return index;
     }
 
     public static Object sanitizeValue(Object value) {

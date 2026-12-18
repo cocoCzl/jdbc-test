@@ -22,6 +22,7 @@ public final class WorkerProcessRunner {
     private final ObjectMapper mapper;
     private final ShortWorkerLimiter limiter;
     private final java.util.Set<Process> processes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile CachedProtocol cachedProtocol;
     private boolean closed;
 
     public WorkerProcessRunner(DriverWorkerProperties properties, ObjectMapper mapper) {
@@ -111,17 +112,32 @@ public final class WorkerProcessRunner {
 
     public void requireRunProtocol(boolean requireAdapterSnapshots)
         throws IOException, InterruptedException {
+        Path worker = properties.getExecutable();
+        if (worker == null || !Files.isRegularFile(worker)) {
+            throw new IOException("Worker executable is unavailable");
+        }
+        BinaryKey key = binaryKey(worker);
+        CachedProtocol current = cachedProtocol;
+        if (current == null || !current.key().equals(key)) {
+            current = probeProtocol(key);
+            cachedProtocol = current;
+        }
+        if (!current.protocolV2() || (requireAdapterSnapshots && !current.adapterSnapshotsV1())) {
+            throw new ProtocolMismatchException();
+        }
+    }
+
+    private CachedProtocol probeProtocol(BinaryKey key) throws IOException, InterruptedException {
         Result result = run("--describe-catalog", java.util.Map.of(),
             java.time.Duration.ofSeconds(30));
         if (!result.timedOut() && result.exitCode() == 0) {
             for (String line : result.lines()) {
                 try {
                     var event = mapper.readTree(line);
-                    if ("CATALOG_DESCRIBED".equals(event.path("type").asString())
-                        && event.path("protocolVersion").asInt(0) == 2
-                        && (!requireAdapterSnapshots
-                        || event.path("adapterSnapshotVersion").asInt(0) == 1)) {
-                        return;
+                    if ("CATALOG_DESCRIBED".equals(event.path("type").asString())) {
+                        boolean v2 = event.path("protocolVersion").asInt(0) == 2;
+                        boolean snapshots = event.path("adapterSnapshotVersion").asInt(0) == 1;
+                        return new CachedProtocol(key, v2, snapshots);
                     }
                 } catch (RuntimeException ignored) {
                     // A diagnostic line is not a handshake; inspect the next line.
@@ -129,7 +145,23 @@ public final class WorkerProcessRunner {
                 }
             }
         }
-        throw new ProtocolMismatchException();
+        return new CachedProtocol(key, false, false);
+    }
+
+    private static BinaryKey binaryKey(Path worker) throws IOException {
+        Path normalized = worker.toAbsolutePath().normalize();
+        var attrs = Files.readAttributes(normalized,
+            java.nio.file.attribute.BasicFileAttributes.class);
+        return new BinaryKey(normalized, attrs.size(), attrs.lastModifiedTime(), attrs.fileKey());
+    }
+
+    private record BinaryKey(Path path, long size,
+        java.nio.file.attribute.FileTime lastModifiedTime, Object fileKey) {
+
+    }
+
+    private record CachedProtocol(BinaryKey key, boolean protocolV2, boolean adapterSnapshotsV1) {
+
     }
 
     public static final class ProtocolMismatchException extends IOException {
@@ -140,13 +172,17 @@ public final class WorkerProcessRunner {
     }
 
     private void terminate(Process process) {
+        terminateProcess(process, properties.getTerminationGracePeriod());
+    }
+
+    public static void terminateProcess(Process process, java.time.Duration gracePeriod) {
         // Snapshot descendants before destroying the parent, otherwise they can be reparented.
         var descendants = process.descendants().toList();
         descendants.forEach(ProcessHandle::destroy);
         process.destroy();
         boolean interrupted = Thread.interrupted();
         try {
-            if (!process.waitFor(properties.getTerminationGracePeriod().toMillis(), TimeUnit.MILLISECONDS)) {
+            if (!process.waitFor(gracePeriod.toMillis(), TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly();
             }
             for (var child : descendants) {
@@ -154,17 +190,15 @@ public final class WorkerProcessRunner {
                     child.destroyForcibly();
                 }
             }
-            process.waitFor();
+            process.waitFor(5, TimeUnit.SECONDS);
         } catch (InterruptedException exception) {
             interrupted = true;
             process.destroyForcibly();
             descendants.forEach(ProcessHandle::destroyForcibly);
-            while (process.isAlive()) {
-                try {
-                    process.waitFor();
-                } catch (InterruptedException again) {
-                    interrupted = true;
-                }
+            try {
+                process.waitFor(5, TimeUnit.SECONDS);
+            } catch (InterruptedException again) {
+                interrupted = true;
             }
         } finally {
             if (interrupted) {

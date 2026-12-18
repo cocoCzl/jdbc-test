@@ -215,7 +215,9 @@ final class ConnectionService {
             recordTest(id, ConnectionTestStatus.SUCCEEDED);
             return result;
         } catch (ConnectionException exception) {
-            recordTest(id, ConnectionTestStatus.FAILED);
+            if (!Set.of("WORKER_UNAVAILABLE", "WORKER_BUSY").contains(exception.code())) {
+                recordTest(id, ConnectionTestStatus.FAILED);
+            }
             throw exception;
         }
     }
@@ -448,7 +450,7 @@ final class ConnectionService {
 
     private JsonNode read(String line) {
         try {
-            return mapper.readTree(JdbcUrlSanitizer.sanitizeJson(line));
+            return JdbcUrlSanitizer.sanitizeTree(line);
         } catch (RuntimeException ignored) {
             return null;
         }

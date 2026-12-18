@@ -198,13 +198,14 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
                 continue;
             }
             Map<String, Object> row = fields(item);
+            String safeReason = reason == null ? "" : reason;
             row.put("status", "SKIPPED");
             row.put("durationMs", 0);
-            row.put("message", CredentialSanitizer.sanitize(reason));
+            row.put("message", traceText(safeReason, 4000));
             row.put("skipSource", id.getUniqueId());
             row.put("phase", "SELECTION");
             row.put("contractInvoked", false);
-            row.put("conclusion", reason.startsWith("PREREQUISITE_MISSING:")
+            row.put("conclusion", safeReason.startsWith("PREREQUISITE_MISSING:")
                 ? "PREREQUISITE_UNMET" : "NOT_EVALUATED");
             results.put(item.scenarioId(), row);
             events.write("CASE_FINISHED", runId, row);

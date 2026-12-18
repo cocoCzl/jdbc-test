@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.Driver;
@@ -130,7 +131,7 @@ public final class WorkerMain {
             System.setErr(driverOutput);
             loaded = DriverLoader.load(request.driver());
             JdbcContext.setIsolatedDriver(loaded.driver());
-            writeConfig(configFile, request);
+            writeConfig(configFile, request, selected);
             System.setProperty("config.yaml", configFile.toString());
             WorkerExecutionEvidence evidence = execute(request, selected);
             evidence.recordCleanup(JdbcContext.cleanupEvidence());
@@ -144,14 +145,14 @@ public final class WorkerMain {
             return failed ? EXECUTION_FAILURE : SUCCESS;
         } catch (TimeoutException exception) {
             timedOut = true;
-            System.err.println("[worker] run timeout after " + request.timeoutMs() + " ms");
+            originalError.println("[worker] run timeout after " + request.timeoutMs() + " ms");
             events.write("RUN_FAILED", request.runId(),
                 Map.of("errorType", "TIMEOUT", "message", "Run timeout", "cleanupState",
                     "UNKNOWN_PENDING_PROCESS_EXIT"));
             return EXECUTION_FAILURE;
         } catch (Exception exception) {
             int code = loaded == null ? DRIVER_FAILURE : EXECUTION_FAILURE;
-            return fail(request.runId(), code, "RUN_FAILURE", exception);
+            return fail(request.runId(), code, "RUN_FAILURE", exception, originalError);
         } finally {
             System.setOut(originalOutput);
             System.setErr(originalError);
@@ -538,20 +539,17 @@ public final class WorkerMain {
         return listener;
     }
 
-    private Map<String, Object> caseFields(TestCaseDescriptor descriptor) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("scenarioId", descriptor.scenarioId());
-        fields.put("moduleId", descriptor.module().id());
-        fields.put("module", descriptor.module().id());
-        fields.put("displayName", descriptor.contract());
-        return fields;
-    }
-
     private static String key(String className, String methodName) {
         return className + "#" + methodName;
     }
 
     private void writeConfig(Path path, WorkerRunRequest request) throws IOException {
+        writeConfig(path, request, resolveScenarios(request, TestCatalog.loadDefault(),
+            toSelection(request.selection())));
+    }
+
+    private void writeConfig(Path path, WorkerRunRequest request,
+        List<TestCaseDescriptor> selected) throws IOException {
         Map<String, Object> db = new LinkedHashMap<>();
         String adapterId =
             blank(request.connection().adapterId()) ? "worker" : request.connection().adapterId();
@@ -599,16 +597,16 @@ public final class WorkerMain {
         config.put("adapter", Map.of("id", adapterId, "capabilities",
             com.jdbctest.catalog.AdapterExecutionConfig.validateCapabilities(
                 request.capabilities())));
-        config.put("preflight", Map.of("require_sqlxml", resolveScenarios(request,
-            TestCatalog.loadDefault(), toSelection(request.selection())).stream()
+        config.put("preflight", Map.of("require_sqlxml", selected.stream()
             .anyMatch(test -> test.requiredCapabilities().contains("sqlxml"))));
         config.put("test_filter", Map.of("timeout_ms", timeoutMillis(request)));
-        Files.writeString(path, mapper.writeValueAsString(config), StandardCharsets.UTF_8);
-        try {
-            Files.setPosixFilePermissions(path,
-                Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
-        } catch (UnsupportedOperationException ignored) {
+        Files.deleteIfExists(path);
+        Path parent = path.getParent();
+        if (parent != null && Files.getFileStore(parent).supportsFileAttributeView("posix")) {
+            Files.createFile(path, PosixFilePermissions.asFileAttribute(
+                Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)));
         }
+        Files.writeString(path, mapper.writeValueAsString(config), StandardCharsets.UTF_8);
     }
 
     static List<TestCaseDescriptor> resolveScenarios(WorkerRunRequest request, TestCatalog catalog,
@@ -706,16 +704,21 @@ public final class WorkerMain {
     }
 
     private int fail(String runId, int code, String type, Exception exception) {
+        return fail(runId, code, type, exception, System.err);
+    }
+
+    private int fail(String runId, int code, String type, Exception exception,
+        PrintStream errorStream) {
         String message = CredentialSanitizer.sanitize(exception.getMessage());
-        System.err.println("[worker] " + type + ": " + message);
+        errorStream.println("[worker] " + type + ": " + message);
         Throwable cause = exception.getCause();
         if (cause != null && cause.getMessage() != null) {
-            System.err.println(
+            errorStream.println(
                 "[worker] cause: " + CredentialSanitizer.sanitize(cause.getMessage()));
         }
         if (exception.getCause() instanceof org.junit.platform.commons.JUnitException junitException
             && junitException.getCause() != null) {
-            System.err.println("[worker] root cause: " + CredentialSanitizer.sanitize(
+            errorStream.println("[worker] root cause: " + CredentialSanitizer.sanitize(
                 junitException.getCause().toString()));
         }
         events.write("RUN_FAILED", runId,
