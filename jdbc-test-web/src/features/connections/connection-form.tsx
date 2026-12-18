@@ -24,19 +24,23 @@ import {
   PendingPage,
   PageHeader,
   ProbeResult,
-  StatusBadge,
 } from "@/components/common";
-import { connectionPresentation } from "@/lib/status";
-import { formatDateTime } from "@/lib/format";
 import { DialectField } from "@/features/drivers/dialect-field";
 import { ProbeError } from "./probe-error";
 import { ResourceTechnicalInfo } from "@/components/resource-technical-info";
+import {
+  CONNECTION_FIELD_ELEMENT_IDS,
+  validateConnectionDraft,
+  type ConnectionDraft,
+  type ConnectionFormValues,
+} from "./connection-form-validation";
+import { ConnectionSavedSummary } from "./connection-saved-summary";
 function Editor({ connection }: { connection?: Connection }) {
   useTranslation();
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const client = useQueryClient();
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<ConnectionFormValues>({
     sqlDialect: connection?.sqlDialect ?? "",
     name: connection?.name ?? "",
     executionDatabase: connection?.executionDatabase ?? "",
@@ -60,7 +64,7 @@ function Editor({ connection }: { connection?: Connection }) {
   const databaseTypeEdited = useRef(false);
   const formElement = useRef<HTMLFormElement>(null);
   // Keep submitted credentials out of the mutation cache and browser storage.
-  const requestDraft = useRef<{ form: typeof form; password: string } | null>(null);
+  const requestDraft = useRef<ConnectionDraft | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [deleting, setDeleting] = useState(false);
   const adapters = useQuery({
@@ -174,35 +178,25 @@ function Editor({ connection }: { connection?: Connection }) {
     const value = fieldErrors[key];
     return value?.startsWith("required.") ? t("connection.fieldRequired", { field: t(value.slice(9)) }) : value ? t(value) : undefined;
   };
-  const validate = (saving: boolean, draft: { form: typeof form; password: string }) => {
-    const { form, password } = draft;
-    const errors: Record<string, string> = {};
-    const required = (key: string, value: string | undefined, label: string) => {
-      if (!value?.trim()) errors[key] = `required.${label}`;
-    };
-    if (saving) required("name", form.name, "ui.name");
-    if (!form.databaseType || (form.databaseType !== "compatible" && !selectedAdapter))
-      errors.databaseType = "connection.selectDatabaseType";
-    if (!selectedAdapter && form.databaseType === "compatible") errors.adapterId = "connection.selectCompatibilityAdapter";
-    if (!driver || driver.status !== "VALIDATED") errors.driver = "connection.selectDriver";
-    required("jdbcUrl", form.jdbcUrl, "ui.jdbcURL");
-    if (!emptyPassword && !password && !(connection?.hasSavedPassword && !clearSavedPassword) && (!saving || (!connection && savePassword)))
-      errors.password = "required.ui.password";
-    if (saving && selectedAdapter) {
-      if (databaseRequired) required("executionDatabase", form.executionDatabase, "ui.authorizedTestDatabase");
-      if (schemaRequired) required("executionSchema", form.executionSchema, "ui.authorizedTestSchema");
-      for (const key of [databaseRequired ? "executionDatabase" : null, schemaRequired ? "executionSchema" : null] as const) {
-        if (key && form[key] && !/^[A-Za-z][A-Za-z0-9_]{0,62}$/.test(form[key])) errors[key] = "connection.identifierError";
-      }
-      if (conflictingMysqlSchema) errors.executionSchema = "connection.mysqlScopeConflict";
-    }
-    if (saving && dialectMismatch) errors.sqlDialect = "errors.ADAPTER_DIALECT_UNSUPPORTED";
+  const validate = (saving: boolean, draft: ConnectionDraft) => {
+    const errors = validateConnectionDraft({
+      saving,
+      draft,
+      connection,
+      selectedAdapter,
+      driver,
+      emptyPassword,
+      savePassword,
+      clearSavedPassword,
+      databaseRequired,
+      schemaRequired,
+      conflictingMysqlSchema,
+      dialectMismatch,
+    });
     setFieldErrors(errors);
     if (Object.keys(errors).length) {
-      const ids: Record<string, string> = { name: "connection-name", databaseType: "database-type", adapterId: "adapter",
-        driver: "default-driver", jdbcUrl: "jdbc-url", password: "password", sqlDialect: "sql-dialect", executionDatabase: "execution-database", executionSchema: "execution-schema" };
-      const firstError = Object.keys(ids).find(key => errors[key]);
-      if (firstError) document.getElementById(ids[firstError])?.focus();
+      const firstError = Object.keys(CONNECTION_FIELD_ELEMENT_IDS).find(key => errors[key]);
+      if (firstError) document.getElementById(CONNECTION_FIELD_ELEMENT_IDS[firstError])?.focus();
       return false;
     }
     return true;
@@ -371,17 +365,7 @@ function Editor({ connection }: { connection?: Connection }) {
         </Card>
         {connection ? <ResourceTechnicalInfo id={connection.id} /> : null}
         {connection ? (
-          <Card as="section" className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-2 text-sm">
-              <h2 className="font-medium">{t("ui.savedConnection")}</h2>
-              {connection.lastConnectionTestStatus ? <StatusBadge {...connectionPresentation[connection.lastConnectionTestStatus]} />
-                : <p className="text-muted-foreground">{t("ui.notTestedYet")}</p>}
-              <p className="text-xs text-muted-foreground">
-                {t("ui.lastTest")}{formatDateTime(connection.lastConnectionTestAt)} {t("ui.updatedInline")}{formatDateTime(connection.updatedAt)}
-              </p>
-            </div>
-            <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>{t("ui.deleteConnection")}</Button>
-          </Card>
+          <ConnectionSavedSummary connection={connection} onDelete={() => setDeleting(true)} />
         ) : null}
       </form>
       <ConfirmDialog open={deleting} onOpenChange={setDeleting} title={t("ui.deleteConnectionQuestion")}

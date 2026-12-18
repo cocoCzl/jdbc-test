@@ -1,22 +1,21 @@
 import { RunPassword, type RunPasswordMode } from "./run-password";
 import { TestSelection } from "./test-selection";
 import { useTestSelection, missingPrerequisites } from "./test-selection-state";
+import { NewRunConnectionStep } from "./new-run-connection-step";
+import { NewRunReviewStep } from "./new-run-review-step";
 import { Card } from "@/components/ui/card";
-import { Select } from "@/components/ui/select";
 import { adaptersApi, adapterKeys } from "@/api/adapters";
-import { ConnectionChoiceList } from "./connection-choice-list";
-import { profileName, runSelectionName } from "@/lib/presentation";
+import { runSelectionName } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { JdbcUrl } from "@/components/jdbc-url";
 import { useMemo, useRef, useState } from "react";
 import {
   useMutation,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Check, ChevronRight, ShieldAlert } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Check, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { connectionsApi, connectionsKeys } from "@/api/connections";
 import { driversApi, driversKeys } from "@/api/drivers";
@@ -26,17 +25,14 @@ import type { Connection, DriverSummary } from "@/types/api";
 import { DriverSelect } from "@/features/drivers/driver-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Pagination } from "@/components/data-table";
 import {
-  EmptyState,
   ErrorState,
-  Field,
   FormError,
   Loading,
   PageHeader,
   PendingPage,
 } from "@/components/common";
-import { formatDateTime, plural, shortId } from "@/lib/format";
+import { formatDateTime, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 export default function NewRun() {
   useTranslation();
@@ -214,49 +210,19 @@ export default function NewRun() {
       <Card as="section" className="wizard-panel">
         <p className="eyebrow mb-2">{t("wizard.step", {step: step + 1})}</p>
         {step === 0 ? (
-          <>
-            <div className="run-connection-toolbar">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
-                <h2 className="text-lg font-semibold">{t("ui.chooseAConnection")}</h2>
-                <span className="text-xs text-muted-foreground">{plural(connections.data.totalElements, "record")}</span>
-              </div>
-              <div className="run-connection-filter">
-              <Field id="run-adapter-filter" label={t("adapter.filter")}>
-                <Select id="run-adapter-filter" value={adapterFilter}
-                  disabled={!adapters.data}
-                  onValueChange={(value) => { setAdapterFilter(value); setPage(0); }}>
-                  <option value="">{t("adapter.all")}</option>
-                  {adapters.data?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </Select>
-              </Field>
-              </div>
-            </div>
-            {adapters.isError ? <ErrorState error={adapters.error} retry={() => void adapters.refetch()} /> : null}
-            {outsideFilter ? (
-              <div id="selected-outside-filter" className="mb-4 rounded-xl border border-warning/30 p-4 text-sm" role="status">
-                <p>{t("adapter.selectedOutsideFilter", { name: chosen.name })}</p>
-                {connections.data.items.length ? <Button variant="ghost" onClick={() => { setAdapterFilter(""); setPage(0); }}>{t("adapter.clearFilter")}</Button> : null}
-              </div>
-            ) : null}
-            {connections.data.items.length ? (
-              <ConnectionChoiceList items={connections.data.items} selectedId={chosen?.id}
-                onSelect={item => { setConnection(item); setDriver(null); setCredentials(null); }} />
-            ) : (
-              <EmptyState compact
-                title={t(adapterFilter ? "adapter.noMatchingConnections" : "ui.noConnectionsYet")}
-                description={t(adapterFilter ? "wizard.noFilterResultsHint" : "ui.addATargetDatabaseConnectionFirst")}
-                action={
-                  adapterFilter ? <Button variant="outline" onClick={() => { setAdapterFilter(""); setPage(0); }}>
-                    {t("adapter.clearFilter")}
-                  </Button> : <Button asChild>
-                    <Link to="/connections/new">{t("ui.addConnection")}</Link>
-                  </Button>
-                }
-              />
-            )}
-            {connections.data.items.length && connections.data.totalPages > 1 ? <Pagination {...connections.data} onPage={setPage} /> : null}
-            {chosen && adapters.data && !chosenAdapter ? <p role="alert" className="mt-3 text-sm text-destructive">{t("adapter.legacyConnection")}</p> : null}
-          </>
+          <NewRunConnectionStep
+            connections={connections.data}
+            adapters={adapters.data}
+            adaptersError={adapters.isError ? adapters.error : null}
+            onRetryAdapters={() => void adapters.refetch()}
+            adapterFilter={adapterFilter}
+            onAdapterFilterChange={(value) => { setAdapterFilter(value); setPage(0); }}
+            onPageChange={setPage}
+            chosen={chosen}
+            chosenAdapter={chosenAdapter}
+            outsideFilter={outsideFilter}
+            onSelect={item => { setConnection(item); setDriver(null); setCredentials(null); }}
+          />
         ) : null}
         {step === 1 ? (
           <div className="wizard-driver-step">
@@ -293,71 +259,24 @@ export default function NewRun() {
           </>
         ) : null}
         {step === 3 ? (
-          <>
-            <h2 className="mb-3 text-lg font-semibold">
-              {t("ui.reviewBeforeYouRun")}</h2>
-            <div className="mb-5 max-w-2xl"><Field id="run-name" label={t("record.taskName")} required
-              maxLength={200} value={runName} onChange={event => setName(event.target.value)}
-              error={!nameValid ? t("record.nameRequired") : undefined} /></div>
-            <div className="grid min-w-0 gap-5 md:grid-cols-3 [&>div]:min-w-0">
-              <div>
-                <p className="eyebrow">{t("ui.targetConnection")}</p>
-                <p className="mt-3 break-words font-semibold">{chosen?.name}</p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {t("ui.databaseLabel")}{chosen?.databaseType}  {t("ui.adapterInline")} {chosen?.adapterId}
-                </p>
-                {chosen ? <div className="mt-2"><JdbcUrl value={chosen.jdbcUrl} /></div> : null}
-                <p className="mt-2 text-sm">{t("ui.authorizedTestScope")} {chosen?.executionDatabase || "—"} / {chosen?.executionSchema || "—"}</p>
-                <p className="mt-2 text-sm">{t("ui.passwordForThisRun")}: {t(`runPassword.${passwordMode}`)}</p>
-                <p className="mt-2 text-sm">{t("connection.sqlDialect")}: {chosen?.sqlDialect ?? chosenAdapter?.dialect ?? "—"}</p>
-              </div>
-              <div>
-                <p className="eyebrow">{t("ui.driverPackage")}</p>
-                <p className="mt-3 break-words font-semibold">{chosenDriver?.name}</p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {chosenDriver?.vendor} · {chosenDriver?.version}
-                </p>
-                <p className="mt-2 font-mono text-xs">
-                  {t("ui.fingerprint")}{" "}
-                  {shortId(driverDetail.data?.packageFingerprint ?? null)}
-                </p>
-              </div>
-              <div>
-                <p className="eyebrow">{t("ui.selection")}</p>
-                <p className="mt-3 break-words font-semibold">
-                  {profileName(profile)} · {plural(selectionCount, "scenario")}</p>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {t("selection.review", { selected: selectionCount, excluded: excludedIds.length, total: catalog.data?.scenarios.length ?? 0 })}
-
-                </p>
-              </div>
-            </div>
-            <div className="my-4 text-sm" role="status">
-              <p>{t("selection.conditions", { count: unmet.length })}</p>
-              {unmet.length ? <details className="mt-2"><summary>{t("selection.showConditions")}</summary>
-                <ul className="mt-2 max-h-48 overflow-auto">{unmet.map(item => <li key={item.id} className="break-words font-mono text-xs">{item.id}: {missingPrerequisites(item, driverDetail.data?.dataSources).join(", ")}</li>)}</ul>
-              </details> : null}
-            </div>
-            <div className="mt-4 rounded-xl border border-warning/30 bg-warning/5 p-4">
-              <h3 className="flex items-center gap-2 font-semibold text-warning">
-                <ShieldAlert className="size-5" />
-                {t("ui.destructiveTestWarning")}</h3>
-              <p className="mt-3 text-sm leading-relaxed">
-                {t("ui.useADedicatedTestDatabaseOrNamespace")}</p>
-              <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm">
-                <input
-                  type="checkbox"
-                  className="mt-1 size-4 shrink-0 accent-primary"
-                  checked={consent}
-                  onChange={(event) => setConsent(event.target.checked)}
-                />
-                {t("ui.iUnderstandThatTheseJDBCTestsMay")}</label>
-            </div>
-            {!passwordReady ? (
-              <p role="alert" className="mt-4 text-sm text-destructive">
-                {t("ui.reEnterTheTemporaryPasswordInThe")}</p>
-            ) : null}
-          </>
+          <NewRunReviewStep
+            runName={runName}
+            nameValid={nameValid}
+            onNameChange={setName}
+            chosen={chosen}
+            chosenAdapter={chosenAdapter}
+            chosenDriver={chosenDriver}
+            driverDetail={driverDetail.data}
+            passwordMode={passwordMode}
+            passwordReady={passwordReady}
+            profile={profile}
+            selectionCount={selectionCount}
+            excludedCount={excludedIds.length}
+            totalCatalogScenarios={catalog.data?.scenarios.length ?? 0}
+            unmet={unmet}
+            consent={consent}
+            onConsentChange={setConsent}
+          />
         ) : null}
       </Card>
       {error ? <div className="mt-3"><FormError message={error} /></div> : null}
