@@ -48,4 +48,8 @@ public interface TestCaseResultRepository extends JpaRepository<TestCaseResultEn
 
     List<TestCaseResultEntity> findByRun_IdAndStatusIn(UUID runId,
         java.util.Collection<TestCaseResultStatus> statuses);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("delete from TestCaseResultEntity r where r.run.id = :runId")
+    void deleteAllByRunId(@org.springframework.data.repository.query.Param("runId") UUID runId);
 }

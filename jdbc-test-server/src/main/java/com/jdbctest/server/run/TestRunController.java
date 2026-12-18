@@ -68,6 +68,12 @@ final class TestRunController {
         return ResponseEntity.noContent().build();
     }
 
+    @DeleteMapping("/{id}")
+    ResponseEntity<Void> delete(@PathVariable("id") UUID id) {
+        service.delete(id);
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter events(@PathVariable("id") UUID id,
         jakarta.servlet.http.HttpServletRequest request) {

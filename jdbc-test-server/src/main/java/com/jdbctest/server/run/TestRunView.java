@@ -78,5 +78,7 @@ public interface TestRunView {
 
     String getFailureReason();
 
+    UUID getConnectionId();
+
     UUID getDriverId();
 }

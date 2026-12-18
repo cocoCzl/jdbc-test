@@ -187,6 +187,13 @@ public class TestRunEntity implements TestRunView {
         return executionSummary;
     }
 
+    @Column(name = "connection_id", insertable = false, updatable = false)
+    private UUID connectionId;
+
+    public UUID getConnectionId() {
+        return connection == null ? connectionId : connection.getId();
+    }
+
     @Column(name = "driver_id", insertable = false, updatable = false)
     private UUID driverId;
 

@@ -28,4 +28,8 @@ public interface TestRunSelectedScenarioRepository extends
     }
 
     List<TestRunSelectedScenarioEntity> findByRun_IdOrderByScenarioId(UUID runId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("delete from TestRunSelectedScenarioEntity s where s.run.id = :runId")
+    void deleteAllByRunId(@org.springframework.data.repository.query.Param("runId") UUID runId);
 }

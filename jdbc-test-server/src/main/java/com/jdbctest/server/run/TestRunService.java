@@ -5,11 +5,15 @@ import com.jdbctest.server.connection.AdapterResponse;
 import com.jdbctest.server.connection.DatabaseConnectionProfileEntity;
 import com.jdbctest.server.connection.DatabaseConnectionProfileRepository;
 import com.jdbctest.server.driver.DriverPackageStatus;
+import com.jdbctest.server.driver.DriverStorageProperties;
 import com.jdbctest.server.driver.JdbcDriverPackageEntity;
 import com.jdbctest.server.driver.JdbcDriverPackageRepository;
 import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
 import com.jdbctest.server.web.SearchQueries;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -17,6 +21,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -26,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 final class TestRunService {
 
+    private static final Logger LOG = LoggerFactory.getLogger(TestRunService.class);
     private static final Set<String> RUN_SORTS = Set.of("createdAt", "startedAt", "finishedAt",
         "status");
     private static final Set<String> RESULT_SORTS = Set.of("scenarioId", "durationMs", "startedAt",
@@ -43,6 +51,7 @@ final class TestRunService {
     private final TestRunScheduler scheduler;
     private final ExecutionProperties executionProperties;
     private final AdapterService adapters;
+    private final DriverStorageProperties storageProperties;
     private final tools.jackson.databind.ObjectMapper mapper;
 
     TestRunService(TestRunRepository runs, TestRunSelectedScenarioRepository selected,
@@ -52,8 +61,10 @@ final class TestRunService {
         CredentialEncryptionService encryption, RunCatalogService catalog,
         TransactionTemplate transactions, TestRunScheduler scheduler,
         ExecutionProperties executionProperties, AdapterService adapters,
+        DriverStorageProperties storageProperties,
         tools.jackson.databind.ObjectMapper mapper) {
         this.adapters = adapters;
+        this.storageProperties = storageProperties;
         this.mapper = mapper;
         this.runs = runs;
         this.selected = selected;
@@ -401,6 +412,40 @@ final class TestRunService {
         scheduler.cancel(id);
     }
 
+    void delete(UUID id) {
+        transactions.executeWithoutResult(tx -> {
+            TestRunEntity run = runs.findForUpdate(id).orElseThrow(
+                () -> problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found"));
+            if (!TestRunStateTransitions.terminal(run.getStatus())) {
+                throw problem(HttpStatus.CONFLICT, "RUN_STILL_ACTIVE",
+                    "Active runs cannot be deleted; cancel the run first");
+            }
+            results.deleteAllByRunId(id);
+            selected.deleteAllByRunId(id);
+            modules.deleteAllByRunId(id);
+            credentials.deleteById(id);
+            runs.delete(run);
+        });
+        deleteRunDirectory(id);
+    }
+
+    private void deleteRunDirectory(UUID id) {
+        Path runsRoot = storageProperties.getDataDirectory().toAbsolutePath().normalize()
+            .resolve("runs").normalize();
+        Path runDir = runsRoot.resolve(id.toString()).normalize();
+        if (!runDir.startsWith(runsRoot) || !Files.exists(runDir)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(runDir)) {
+            List<Path> ordered = paths.sorted(Comparator.reverseOrder()).toList();
+            for (Path path : ordered) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException exception) {
+            LOG.warn("Unable to remove run directory for {}", id, exception);
+        }
+    }
+
     TestRunEntity requiredRun(UUID id) {
         return runs.findById(id).orElseThrow(
             () -> problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found"));
@@ -568,7 +613,8 @@ final class TestRunService {
         boolean historical = RunExecutionOutcome.historicalCaseFailure(run, accounting);
         return new TestRunResponse(run.getId(), run.getEventSequence(), run.getStatus(),
             run.getProfile(),
-            new TestRunResponse.ConnectionSnapshot(run.getConnectionNameSnapshot(),
+            new TestRunResponse.ConnectionSnapshot(run.getConnectionId(),
+                run.getConnectionNameSnapshot(),
                 run.getDatabaseTypeSnapshot(), run.getAdapterIdSnapshot(),
                 JdbcUrlSanitizer.sanitize(run.getJdbcUrlSanitizedSnapshot())),
             new TestRunResponse.DriverSnapshot(run.getDriverId(), run.getDriverNameSnapshot(),

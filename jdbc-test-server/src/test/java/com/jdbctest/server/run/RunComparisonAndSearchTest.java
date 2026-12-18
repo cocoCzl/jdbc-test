@@ -3,6 +3,9 @@ package com.jdbctest.server.run;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,6 +15,7 @@ import com.jdbctest.server.connection.DatabaseConnectionProfileRepository;
 import com.jdbctest.server.driver.DriverSourceType;
 import com.jdbctest.server.driver.JdbcDriverPackageEntity;
 import com.jdbctest.server.driver.JdbcDriverPackageRepository;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +52,10 @@ class RunComparisonAndSearchTest {
     DatabaseConnectionProfileRepository connections;
     @Autowired
     TestRunRepository runs;
+    @Autowired
+    TestRunSelectedScenarioRepository selectedScenarios;
+    @Autowired
+    TestRunModuleRepository runModules;
     @Autowired
     TestCaseResultRepository results;
     @MockitoBean
@@ -232,5 +240,33 @@ class RunComparisonAndSearchTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.totalElements").value(1))
             .andExpect(jsonPath("$.items[0].name").value("PG JDBC New"));
+    }
+
+    @Test
+    void deletesTerminalRunAndDiskDirectoryWhileRejectingActiveRunsAndExposesConnectionId()
+        throws Exception {
+        selectedScenarios.save(new TestRunSelectedScenarioEntity(baseline, "statement.stable_pass",
+            "statement"));
+        runModules.save(new TestRunModuleEntity(baseline, "statement", "Statement"));
+        Path runDir = directory.resolve("runs").resolve(baseline.getId().toString());
+        Files.createDirectories(runDir.resolve("report"));
+        Files.writeString(runDir.resolve("report").resolve("report.json"), "{}");
+
+        mvc.perform(get("/api/runs/{id}", baseline.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.connection.id").isNotEmpty());
+
+        mvc.perform(delete("/api/runs/{id}", running.getId()))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("RUN_STILL_ACTIVE"));
+
+        mvc.perform(delete("/api/runs/{id}", baseline.getId()))
+            .andExpect(status().isNoContent());
+
+        assertFalse(Files.exists(runDir));
+        assertTrue(results.findByRun_Id(baseline.getId()).isEmpty());
+        mvc.perform(get("/api/runs/{id}", baseline.getId()))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("RUN_NOT_FOUND"));
     }
 }
