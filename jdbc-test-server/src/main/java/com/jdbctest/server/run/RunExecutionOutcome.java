@@ -2,7 +2,9 @@ package com.jdbctest.server.run;
 
 import tools.jackson.databind.ObjectMapper;
 
-/** Read-only interpretation; original status and report evidence are never rewritten. */
+/**
+ * Read-only interpretation; original status and report evidence are never rewritten.
+ */
 final class RunExecutionOutcome {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -11,31 +13,24 @@ final class RunExecutionOutcome {
     }
 
     static boolean historicalCaseFailure(TestRunView run, ExecutionAccounting accounting) {
-        if (run.getStatus() != TestRunStatus.FAILED || !run.isWorkerReportValidated()
-            || !"TEST_FAILURE".equals(run.getWorkerTerminationReason())
-            || !("TEST_FAILURE".equals(run.getFailureReason())
+        return run.getStatus() == TestRunStatus.FAILED
+            && run.isWorkerReportValidated()
+            && "TEST_FAILURE".equals(run.getWorkerTerminationReason())
+            && ("TEST_FAILURE".equals(run.getFailureReason())
             || "WORKER_EXECUTION_FAILED".equals(run.getFailureReason()))
-            || !Integer.valueOf(2).equals(run.getEvidenceVersion()) || accounting == null
-            || accounting.selected() <= 0 || accounting.started() <= 0
-            || accounting.selected() != run.getTotalCases()
-            || accounting.completed() != accounting.selected()
-            || accounting.notRun() != 0 || accounting.incomplete() != 0
-            || run.getFailed() + accounting.aborted() <= 0) {
-            return false;
-        }
-        // Protocol 2 TEST_FAILURE alone did not prove cleanup succeeded. Check independent evidence.
-        var mapper = MAPPER;
-        try {
-            var issues = run.getExecutionIssues() == null ? mapper.createArrayNode()
-                : mapper.readTree(run.getExecutionIssues());
-            var cleanup = run.getCleanupEvidence() == null ? null
-                : mapper.readTree(run.getCleanupEvidence());
-            return issues != null && issues.isArray() && issues.isEmpty()
-                && cleanup != null && "SUCCESS".equals(cleanup.path("status").asString())
-                && (run.getWorkerExitCode() == null || run.getWorkerExitCode() == 4);
-        } catch (tools.jackson.core.JacksonException exception) {
-            return false;
-        }
+            && Integer.valueOf(2).equals(run.getEvidenceVersion())
+            && (run.getWorkerExitCode() == null || run.getWorkerExitCode() == 4)
+            // Protocol 2 TEST_FAILURE alone did not prove cleanup succeeded. Check persisted evidence flags.
+            && run.isCleanupSucceeded()
+            && run.isExecutionIssuesEmpty()
+            && accounting != null
+            && accounting.selected() > 0
+            && accounting.started() > 0
+            && accounting.selected() == run.getTotalCases()
+            && accounting.completed() == accounting.selected()
+            && accounting.notRun() == 0
+            && accounting.incomplete() == 0
+            && run.getFailed() + accounting.aborted() > 0;
     }
 
     static tools.jackson.databind.JsonNode evidence(String value) {
@@ -47,10 +42,14 @@ final class RunExecutionOutcome {
     }
 
     static String of(TestRunView run, ExecutionAccounting accounting) {
-        if (run.getStatus() == TestRunStatus.SUCCEEDED || historicalCaseFailure(run, accounting)) {
+        return of(run.getStatus(), historicalCaseFailure(run, accounting));
+    }
+
+    static String of(TestRunStatus status, boolean historicalCaseFailure) {
+        if (status == TestRunStatus.SUCCEEDED || historicalCaseFailure) {
             return "COMPLETED";
         }
-        return switch (run.getStatus()) {
+        return switch (status) {
             case QUEUED -> "WAITING";
             case PREPARING, PROBING, RUNNING, GENERATING_REPORT -> "IN_PROGRESS";
             case CANCELLED -> "CANCELLED";

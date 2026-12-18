@@ -12,7 +12,6 @@
     ["jdbc-test-server/src/main/java/com/jdbctest/server/deploy/UnifiedLauncher.java", "empty-catch", "UnifiedLauncher/port(String)", "NumberFormatException ignored", 1],
     ["jdbc-test-server/src/main/java/com/jdbctest/server/deploy/UnifiedLauncher.java", "empty-catch", "UnifiedLauncher/ready(Process,String,boolean)", "Exception ignored", 1],
     ["jdbc-test-server/src/main/java/com/jdbctest/server/driver/FileSystemDriverStorage.java", "empty-catch", "FileSystemDriverStorage/createPrivateDirectory(Path)", "UnsupportedOperationException ignored", 1],
-    ["jdbc-test-server/src/main/java/com/jdbctest/server/driver/FileSystemDriverStorage.java", "empty-catch", "FileSystemDriverStorage/deleteTree(Path)", "IOException ignored", 2],
     ["jdbc-test-server/src/main/java/com/jdbctest/server/driver/JdbcDriverArtifactEntity.java", "wildcard-import", "", "import jakarta.persistence.*;", 1],
     ["jdbc-test-server/src/main/java/com/jdbctest/server/driver/JdbcDriverPackageEntity.java", "wildcard-import", "", "import jakarta.persistence.*;", 1],
     ["jdbc-test-server/src/main/java/com/jdbctest/server/driver/WorkerProcessRunner.java", "empty-catch", "WorkerProcessRunner/drain(java.io.InputStream,ByteArrayOutputStream)", "IOException ignored", 1],

@@ -3,12 +3,14 @@ package com.jdbctest.extension;
 import com.jdbctest.config.Config;
 import com.jdbctest.catalog.SqlDialect;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
 import java.sql.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.yaml.snakeyaml.Yaml;
@@ -20,24 +22,37 @@ import org.yaml.snakeyaml.Yaml;
 public final class TestObjects {
 
     private static final Pattern TOKEN = Pattern.compile(
-        "\\{\\{(?:(local|name):)?([a-z][a-z0-9_]*)}} ".trim());
+        "\\{\\{(?:(local|name):)?([a-z][a-z0-9_]*)}}");
     private static final Pattern CREATE = Pattern.compile(
         "(?is)^\\s*CREATE\\s+(TABLE|VIEW|INDEX|FUNCTION|PROCEDURE|SEQUENCE|TYPE)\\s+\\{\\{(?:local:)?([a-z][a-z0-9_]*)}}");
+    private static final Pattern NAMESPACE_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,62}");
+    private static final Pattern OBJECT_PREFIX = Pattern.compile("j[0-9a-f]{20}");
+    private static final Pattern LOGICAL_NAME = Pattern.compile("[a-z][a-z0-9_]*");
+    private static final Pattern INDEX_PARENT = Pattern.compile(
+        "(?i)\\bON\\s+\\{\\{([a-z][a-z0-9_]*)}}");
+    private static final Pattern SQL_STATE = Pattern.compile("[A-Za-z0-9]{5}");
+    private static final Set<String> VALID_SELECTIONS = Set.of("schema", "catalog");
+    private static final Set<String> VALID_NAMESPACE_STATES = Set.of(
+        "CREATING", "CREATED_RETAINED", "UNKNOWN");
     private final String namespace;
     private final String objectPrefix;
     private final SqlDialect dialect;
     private final String identifierQuote;
-    private final String ledgerPath;
+    private final Path ledgerFile;
+    private final Path ledgerTemp;
+    private final Yaml yaml = new Yaml();
+    private final Map<String, String> nameCache = new ConcurrentHashMap<>();
     private final LinkedHashMap<String, Map<String, Object>> journal = new LinkedHashMap<>();
     private final List<Map<String, Object>> history = new ArrayList<>();
+    private boolean ledgerDirCreated;
     private int attempt;
     private String namespaceState = "EXISTING_AUTHORIZED";
 
     public TestObjects(Config config) {
         Config.NamespaceConfig scope = config.namespace;
-        if (scope == null || scope.name == null || !scope.name.matches("[A-Za-z][A-Za-z0-9_]{0,62}")
-            || !Set.of("schema", "catalog").contains(scope.selection) || !scope.destructiveConsent
-            || scope.objectPrefix == null || !scope.objectPrefix.matches("j[0-9a-f]{20}")) {
+        if (scope == null || scope.name == null || !NAMESPACE_NAME.matcher(scope.name).matches()
+            || !VALID_SELECTIONS.contains(scope.selection) || !scope.destructiveConsent
+            || scope.objectPrefix == null || !OBJECT_PREFIX.matcher(scope.objectPrefix).matches()) {
             throw new IllegalArgumentException(
                 "EXECUTION_SCOPE_REQUIRED: explicit namespace, consent and run object prefix required");
         }
@@ -45,14 +60,16 @@ public final class TestObjects {
         this.objectPrefix = scope.objectPrefix;
         this.dialect = SqlDialect.fromLegacyConfig(config.db.dialect);
         this.identifierQuote = config.db.getIdentifierQuote();
-        this.ledgerPath = scope.ledgerPath;
+        String ledgerPath = scope.ledgerPath;
         if (ledgerPath == null || ledgerPath.isBlank()) {
             throw new IllegalArgumentException("Object ledger path is required");
         }
+        this.ledgerFile = Path.of(ledgerPath);
+        this.ledgerTemp = ledgerFile.resolveSibling(ledgerFile.getFileName() + ".tmp");
     }
 
     public synchronized void recordNamespaceProvisioning(String state) {
-        if (!Set.of("CREATING", "CREATED_RETAINED", "UNKNOWN").contains(state)) {
+        if (!VALID_NAMESPACE_STATES.contains(state)) {
             throw new IllegalArgumentException("Invalid namespace state");
         }
         namespaceState = state;
@@ -60,7 +77,11 @@ public final class TestObjects {
     }
 
     public String name(String logical) {
-        if (!logical.matches("[a-z][a-z0-9_]*")) {
+        String cached = nameCache.get(logical);
+        if (cached != null) {
+            return cached;
+        }
+        if (!LOGICAL_NAME.matcher(logical).matches()) {
             throw new IllegalArgumentException("Invalid logical object name");
         }
         try {
@@ -68,8 +89,9 @@ public final class TestObjects {
                     MessageDigest.getInstance("SHA-256")
                         .digest(logical.getBytes(StandardCharsets.UTF_8)))
                 .substring(0, 6);
-            String name = objectPrefix + "_" + suffix;
-            return dialect.normalizeIdentifier(name);
+            String physical = dialect.normalizeIdentifier(objectPrefix + "_" + suffix);
+            nameCache.put(logical, physical);
+            return physical;
         } catch (java.security.NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
@@ -123,8 +145,9 @@ public final class TestObjects {
         if (prior != null && !"DROPPED".equals(prior.get("state"))) {
             throw new SQLException("Object already reserved by this run", "HY000");
         }
+        String physical = name(logical);
         if (journal.entrySet().stream().anyMatch(
-            item -> !item.getKey().equals(logical) && name(logical).equals(
+            item -> !item.getKey().equals(logical) && physical.equals(
                 item.getValue().get("name")))) {
             throw new SQLException("Physical object name collision", "HY000");
         }
@@ -134,13 +157,12 @@ public final class TestObjects {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("attempt", ++attempt);
         entry.put("logicalName", logical);
-        entry.put("name", name(logical));
+        entry.put("name", physical);
         entry.put("namespace", namespace);
         entry.put("kind", kind);
         entry.put("state", "CREATING");
         if (kind.equals("INDEX")) {
-            Matcher parent = Pattern.compile("(?i)\\bON\\s+\\{\\{([a-z][a-z0-9_]*)}}")
-                .matcher(template);
+            Matcher parent = INDEX_PARENT.matcher(template);
             if (!parent.find()) {
                 throw new IllegalArgumentException("Index owner table is required");
             }
@@ -151,9 +173,10 @@ public final class TestObjects {
         try {
             int count = statement.executeUpdate(sql(template));
             entry.put("state", "CREATED");
-            persist();
             if (kind.equals("TABLE")) {
                 recordDependents(statement.getConnection(), logical, entry);
+            } else {
+                persist();
             }
             return count;
         } catch (SQLException exception) {
@@ -178,12 +201,13 @@ public final class TestObjects {
             DatabaseMetaData metadata = connection.getMetaData();
             String catalog = dialect == SqlDialect.MYSQL ? namespace : connection.getCatalog();
             String schema = dialect == SqlDialect.MYSQL ? null : namespace;
-            try (ResultSet rows = metadata.getPrimaryKeys(catalog, schema, name(logical))) {
+            String physical = name(logical);
+            try (ResultSet rows = metadata.getPrimaryKeys(catalog, schema, physical)) {
                 while (rows.next()) {
                     addDependent(dependents, "CONSTRAINT", rows.getString("PK_NAME"));
                 }
             }
-            try (ResultSet rows = metadata.getIndexInfo(catalog, schema, name(logical), false,
+            try (ResultSet rows = metadata.getIndexInfo(catalog, schema, physical, false,
                 false)) {
                 while (rows.next()) {
                     addDependent(dependents, "INDEX", rows.getString("INDEX_NAME"));
@@ -192,24 +216,23 @@ public final class TestObjects {
             if (dialect == SqlDialect.ORACLE) {
                 queryDependents(connection,
                     "SELECT table_name FROM all_nested_tables WHERE owner = ? AND parent_table_name = ?",
-                    logical, "NESTED_TABLE", dependents);
+                    physical, "NESTED_TABLE", dependents);
                 queryDependents(connection,
                     "SELECT sequence_name FROM all_tab_identity_cols WHERE owner = ? AND table_name = ?",
-                    logical, "SEQUENCE", dependents);
+                    physical, "SEQUENCE", dependents);
                 queryDependents(connection,
-                    "SELECT segment_name FROM all_lobs WHERE owner = ? AND table_name = ?", logical,
-                    "LOB",
-                    dependents);
+                    "SELECT segment_name FROM all_lobs WHERE owner = ? AND table_name = ?",
+                    physical, "LOB", dependents);
                 queryDependents(connection,
-                    "SELECT index_name FROM all_lobs WHERE owner = ? AND table_name = ?", logical,
-                    "LOB_INDEX", dependents);
+                    "SELECT index_name FROM all_lobs WHERE owner = ? AND table_name = ?",
+                    physical, "LOB_INDEX", dependents);
                 queryDependents(connection,
                     "SELECT constraint_name FROM all_constraints WHERE owner = ? AND table_name = ?",
-                    logical, "CONSTRAINT", dependents);
+                    physical, "CONSTRAINT", dependents);
             } else if (dialect == SqlDialect.POSTGRESQL) {
                 queryDependents(connection,
                     "SELECT seq.relname FROM pg_catalog.pg_class seq JOIN pg_catalog.pg_depend dep ON dep.objid = seq.oid JOIN pg_catalog.pg_class tab ON dep.refobjid = tab.oid JOIN pg_catalog.pg_namespace ns ON tab.relnamespace = ns.oid WHERE ns.nspname = ? AND tab.relname = ? AND seq.relkind = 'S' AND dep.deptype IN ('a', 'i')",
-                    logical, "SEQUENCE", dependents);
+                    physical, "SEQUENCE", dependents);
             }
             entry.put("dependenciesState", "RECORDED");
         } catch (SQLException exception) {
@@ -220,11 +243,11 @@ public final class TestObjects {
         persist();
     }
 
-    private void queryDependents(Connection connection, String sql, String logical, String kind,
+    private void queryDependents(Connection connection, String sql, String physical, String kind,
         List<Map<String, String>> values) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, namespace);
-            statement.setString(2, name(logical));
+            statement.setString(2, physical);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     addDependent(values, kind, rows.getString(1));
@@ -243,7 +266,9 @@ public final class TestObjects {
         }
     }
 
-    /** PostgreSQL locators are OIDs, not BYTEA; journal them before their transaction commits. */
+    /**
+     * PostgreSQL locators are OIDs, not BYTEA; journal them before their transaction commits.
+     */
     public synchronized long createPostgresqlLargeObject(Connection connection, String logical,
         byte[] content) throws SQLException {
         if (dialect != SqlDialect.POSTGRESQL || connection.getAutoCommit()
@@ -377,7 +402,7 @@ public final class TestObjects {
     }
 
     private static String safeSqlState(String state) {
-        return state != null && state.matches("[A-Za-z0-9]{5}") ? state : "";
+        return state != null && SQL_STATE.matcher(state).matches() ? state : "";
     }
 
     public synchronized Map<String, Object> cleanupEvidence() {
@@ -413,22 +438,31 @@ public final class TestObjects {
     }
 
     private void persist() {
-        if (ledgerPath == null || ledgerPath.isBlank()) {
-            throw new IllegalStateException("Object ledger path is required");
-        }
-        Path path = Path.of(ledgerPath);
         try {
-            Files.createDirectories(path.toAbsolutePath().getParent());
-            Path temp = path.resolveSibling(path.getFileName() + ".tmp");
-            Files.writeString(temp,
-                new Yaml().dump(Map.of("objectPrefix", objectPrefix, "namespace",
-                    Map.of("name", namespace, "state", namespaceState), "objects", snapshot())),
-                StandardCharsets.UTF_8);
-            try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE)) {
+            if (!ledgerDirCreated) {
+                Path parent = ledgerFile.toAbsolutePath().getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                ledgerDirCreated = true;
+            }
+            byte[] content = yaml.dump(Map.of("objectPrefix", objectPrefix, "namespace",
+                    Map.of("name", namespace, "state", namespaceState), "objects", snapshot()))
+                .getBytes(StandardCharsets.UTF_8);
+            try (FileChannel channel = FileChannel.open(ledgerTemp, StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                ByteBuffer buffer = ByteBuffer.wrap(content);
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer);
+                }
                 channel.force(true);
             }
-            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(ledgerTemp, ledgerFile, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(ledgerTemp, ledgerFile, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException exception) {
             throw new IllegalStateException("Cannot persist object ownership ledger", exception);
         }

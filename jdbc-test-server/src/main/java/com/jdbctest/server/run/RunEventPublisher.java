@@ -2,23 +2,33 @@ package com.jdbctest.server.run;
 
 import java.io.IOException;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-/** Commit-aware, bounded delivery. Persistent snapshots are the reconnect/recovery protocol. */
+/**
+ * Commit-aware, bounded delivery. Persistent snapshots are the reconnect/recovery protocol.
+ */
 @Component
 final class RunEventPublisher {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RunEventPublisher.class);
     private static final int QUEUE_CAPACITY = 64;
+    private static final Set<String> TERMINAL_STATUSES = Set.of(
+        "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED");
     private final Map<UUID, CopyOnWriteArrayList<Subscriber>> subscribers = new ConcurrentHashMap<>();
     private final Semaphore capacity = new Semaphore(256);
     private final Supplier<SseEmitter> emitterFactory;
@@ -60,7 +70,8 @@ final class RunEventPublisher {
             subscriber.emitter.onError(error -> subscriber.stop());
             whenTransportReady.accept(subscriber::transportReady);
             // Assign before start: shutdown/error callbacks must always see the sender.
-            subscriber.sender = Thread.ofVirtual().name("run-sse-" + runId).unstarted(subscriber::pump);
+            subscriber.sender = Thread.ofVirtual().name("run-sse-" + runId)
+                .unstarted(subscriber::pump);
             subscriber.sender.start();
             // Registration happens while the snapshot's run lock is held. Buffer concurrent commits;
             // the snapshot sequence discards events already included in that snapshot.
@@ -90,7 +101,8 @@ final class RunEventPublisher {
             if (values != null) {
                 values.forEach(subscriber -> subscriber.offer(event));
             }
-        }, () -> { });
+        }, () -> {
+        });
     }
 
     // Completion must follow the terminal send, even if afterCommit callbacks interleave.
@@ -100,13 +112,14 @@ final class RunEventPublisher {
             if (values != null) {
                 values.forEach(Subscriber::requestCompletion);
             }
-        }, () -> { });
+        }, () -> {
+        });
     }
 
     private static boolean terminal(String name, Map<String, ?> body) {
-        return name.equals("run.finished") || name.equals("run.failed") || name.equals("run.cancelled")
-            || (name.equals("run.status") && java.util.Set.of("SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED")
-                .contains(body.get("status")));
+        return name.equals("run.finished") || name.equals("run.failed") || name.equals(
+            "run.cancelled")
+            || (name.equals("run.status") && TERMINAL_STATUSES.contains(body.get("status")));
     }
 
     private static void afterCommit(Runnable action, Runnable rollback) {
@@ -143,6 +156,8 @@ final class RunEventPublisher {
 
         private final UUID runId;
         private final SseEmitter emitter;
+        private final ReentrantLock lock = new ReentrantLock();
+        private final Condition stateChanged = lock.newCondition();
         private final TreeMap<Long, Event> queue = new TreeMap<>();
         private TestRunResponse snapshot;
         private long next;
@@ -157,37 +172,66 @@ final class RunEventPublisher {
             this.emitter = emitter;
         }
 
-        private synchronized void transportReady() {
-            transportReady = true;
-            notifyAll();
-        }
-
-        private synchronized void initialize(TestRunResponse value) {
-            snapshot = value;
-            next = value.eventSequence() + 1;
-            queue.headMap(next).clear();
-            notifyAll();
-        }
-
-        private synchronized void offer(Event event) {
-            if (stopped || (snapshot != null && event.sequence() < next)) {
-                return;
+        private void transportReady() {
+            lock.lock();
+            try {
+                transportReady = true;
+                stateChanged.signalAll();
+            } finally {
+                lock.unlock();
             }
-            if (queue.size() >= QUEUE_CAPACITY) {
-                // No silent terminal loss: disconnect this subscriber; reconnect gets DB truth.
-                stop();
-                return;
+        }
+
+        private void initialize(TestRunResponse value) {
+            lock.lock();
+            try {
+                snapshot = value;
+                next = value.eventSequence() + 1;
+                queue.headMap(next).clear();
+                stateChanged.signalAll();
+            } finally {
+                lock.unlock();
             }
-            queue.put(event.sequence(), event);
-            notifyAll();
         }
 
-        private synchronized void requestCompletion() {
-            completionRequested = true;
-            notifyAll();
+        private void offer(Event event) {
+            lock.lock();
+            try {
+                if (stopped || (snapshot != null && event.sequence() < next)) {
+                    return;
+                }
+                if (queue.size() >= QUEUE_CAPACITY) {
+                    // No silent terminal loss: disconnect this subscriber; reconnect gets DB truth.
+                    stopLocked();
+                    return;
+                }
+                queue.put(event.sequence(), event);
+                stateChanged.signalAll();
+            } finally {
+                lock.unlock();
+            }
         }
 
-        private synchronized void stop() {
+        private void requestCompletion() {
+            lock.lock();
+            try {
+                completionRequested = true;
+                stateChanged.signalAll();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        private void stop() {
+            lock.lock();
+            try {
+                stopLocked();
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        private void stopLocked() {
             stopped = true;
             queue.clear();
             subscribers.computeIfPresent(runId, (id, values) -> {
@@ -197,33 +241,40 @@ final class RunEventPublisher {
             if (sender != null && sender != Thread.currentThread()) {
                 sender.interrupt();
             }
-            notifyAll();
+            stateChanged.signalAll();
         }
 
         private void pump() {
             try {
                 TestRunResponse initial;
-                synchronized (this) {
+                lock.lock();
+                try {
                     while (!stopped && (snapshot == null || !transportReady)) {
-                        wait();
+                        stateChanged.await();
                     }
                     if (stopped) {
                         return;
                     }
                     initial = snapshot;
+                } finally {
+                    lock.unlock();
                 }
                 emitter.send(SseEmitter.event().name("run.snapshot").data(initial));
                 terminalSent = TestRunStateTransitions.terminal(initial.status());
                 while (true) {
                     Event event;
-                    synchronized (this) {
-                        while (!stopped && !(terminalSent && completionRequested) && !queue.containsKey(next)) {
-                            wait();
+                    lock.lock();
+                    try {
+                        while (!stopped && !(terminalSent && completionRequested)
+                            && !queue.containsKey(next)) {
+                            stateChanged.await();
                         }
                         if (stopped || (terminalSent && completionRequested)) {
                             return;
                         }
                         event = queue.remove(next++);
+                    } finally {
+                        lock.unlock();
                     }
                     emitter.send(SseEmitter.event().id(Long.toString(event.sequence()))
                         .name(event.name()).data(event.body()));
@@ -239,8 +290,7 @@ final class RunEventPublisher {
                 try {
                     emitter.complete();
                 } catch (IllegalStateException exception) {
-                    org.slf4j.LoggerFactory.getLogger(RunEventPublisher.class)
-                        .debug("SSE context already closed for run {}", runId);
+                    LOG.debug("SSE context already closed for run {}", runId);
                 } finally {
                     capacity.release();
                 }

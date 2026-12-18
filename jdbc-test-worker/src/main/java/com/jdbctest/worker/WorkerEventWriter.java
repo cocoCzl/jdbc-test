@@ -21,7 +21,8 @@ final class WorkerEventWriter {
     }
 
     synchronized void write(String type, String runId, Map<String, ?> fields) {
-        Map<String, Object> event = new LinkedHashMap<>();
+        Map<String, Object> event = LinkedHashMap.newLinkedHashMap(
+            fields == null ? 3 : fields.size() + 3);
         event.put("type", type);
         event.put("runId", runId == null ? "" : runId);
         event.put("timestamp", Instant.now().toString());

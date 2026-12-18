@@ -1,6 +1,5 @@
 package com.jdbctest.server.driver;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -17,6 +16,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
@@ -24,6 +25,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Component
 final class FileSystemDriverStorage implements DriverStorage {
 
+    private static final Logger LOG = LoggerFactory.getLogger(FileSystemDriverStorage.class);
+    private static final int COPY_BUFFER_SIZE = 65_536;
     private final DriverStorageProperties properties;
 
     FileSystemDriverStorage(DriverStorageProperties properties) {
@@ -55,16 +58,24 @@ final class FileSystemDriverStorage implements DriverStorage {
                 if (file.getSize() > properties.getMaxFileSize()) {
                     throw invalid("Artifact exceeds maximum size", "DRIVER_ARTIFACT_TOO_LARGE");
                 }
+                long packageRemaining = properties.getMaxPackageSize() - total;
+                if (file.getSize() > packageRemaining) {
+                    throw invalid("Driver package exceeds maximum size",
+                        "DRIVER_ARTIFACT_TOO_LARGE");
+                }
                 Path staged = directory.resolve(index + ".upload");
-                CopyResult copied = copyAndDigest(file.getInputStream(), staged,
-                    properties.getMaxFileSize(), properties.getMaxPackageSize() - total);
+                CopyResult copied;
+                try (InputStream input = file.getInputStream()) {
+                    copied = copyAndDigest(input, staged,
+                        properties.getMaxFileSize(), packageRemaining);
+                }
                 total += copied.size();
                 verifyJar(staged);
                 artifacts.add(new StagedArtifact(staged, fileName, copied.size(), copied.sha256()));
             }
             return new StagedDriverPackage(directory, List.copyOf(artifacts));
         } catch (Exception exception) {
-            deleteTree(directory);
+            deleteTreeBestEffort(directory);
             if (exception instanceof IOException io) {
                 throw io;
             }
@@ -92,7 +103,7 @@ final class FileSystemDriverStorage implements DriverStorage {
             }
             return List.copyOf(stored);
         } catch (Exception exception) {
-            deleteTree(driverDirectory);
+            deleteTreeBestEffort(driverDirectory);
             if (exception instanceof IOException io) {
                 throw io;
             }
@@ -111,12 +122,12 @@ final class FileSystemDriverStorage implements DriverStorage {
 
     @Override
     public void deleteDriver(UUID driverId) throws IOException {
-        deleteTree(root().resolve("drivers").resolve(driverId.toString()));
+        deleteTreeStrict(root().resolve("drivers").resolve(driverId.toString()));
     }
 
     @Override
     public void deleteStaging(StagedDriverPackage staged) {
-        deleteTree(staged.directory());
+        deleteTreeBestEffort(staged.directory());
     }
 
     private Path root() {
@@ -143,12 +154,10 @@ final class FileSystemDriverStorage implements DriverStorage {
             throw new IllegalStateException(exception);
         }
         long size = 0;
-        try (InputStream source = new BufferedInputStream(input);
-            var output = Files.newOutputStream(
-                target)) {
-            byte[] buffer = new byte[8192];
+        try (var output = Files.newOutputStream(target)) {
+            byte[] buffer = new byte[COPY_BUFFER_SIZE];
             int read;
-            while ((read = source.read(buffer)) >= 0) {
+            while ((read = input.read(buffer)) >= 0) {
                 size += read;
                 if (size > maxFileSize) {
                     throw invalid("Artifact exceeds maximum size", "DRIVER_ARTIFACT_TOO_LARGE");
@@ -194,18 +203,35 @@ final class FileSystemDriverStorage implements DriverStorage {
         }
     }
 
-    private static void deleteTree(Path directory) {
+    private static void deleteTreeStrict(Path directory) throws IOException {
         if (directory == null || !Files.exists(directory)) {
             return;
         }
+        IOException failure = null;
         try (Stream<Path> paths = Files.walk(directory)) {
-            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+            List<Path> ordered = paths.sorted(Comparator.reverseOrder()).toList();
+            for (Path path : ordered) {
                 try {
                     Files.deleteIfExists(path);
-                } catch (IOException ignored) {
+                } catch (IOException exception) {
+                    if (failure == null) {
+                        failure = exception;
+                    } else {
+                        failure.addSuppressed(exception);
+                    }
                 }
-            });
-        } catch (IOException ignored) {
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private static void deleteTreeBestEffort(Path directory) {
+        try {
+            deleteTreeStrict(directory);
+        } catch (IOException exception) {
+            LOG.warn("Unable to remove temporary driver directory {}", directory, exception);
         }
     }
 

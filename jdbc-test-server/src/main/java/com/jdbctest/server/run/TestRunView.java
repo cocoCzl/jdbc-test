@@ -3,7 +3,9 @@ package com.jdbctest.server.run;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Shared read contract for full history and the closed list projection. */
+/**
+ * Shared read contract for full history and the closed list projection.
+ */
 public interface TestRunView {
 
     long getEventSequence();
@@ -21,6 +23,10 @@ public interface TestRunView {
     String getWorkerTerminationReason();
 
     String getExecutionIssues();
+
+    boolean isCleanupSucceeded();
+
+    boolean isExecutionIssuesEmpty();
 
     boolean isWorkerReportValidated();
 

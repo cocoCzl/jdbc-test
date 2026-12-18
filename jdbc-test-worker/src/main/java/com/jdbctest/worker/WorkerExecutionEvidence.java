@@ -18,6 +18,7 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
     private static final String TRUNCATED = "... [TRUNCATED]\n";
     private static final String GRAPH_LIMIT =
         "[TRUNCATED: exception graph limit or repeated reference]\n";
+    private static final Set<String> FAILURE_STATUSES = Set.of("FAILED", "ABORTED");
 
     private final String runId;
     private final WorkerEventWriter events;
@@ -132,15 +133,17 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
             case FAILED -> "FAILED";
             case ABORTED -> "ABORTED";
         });
-        row.put("durationMs",
-            (System.nanoTime() - started.getOrDefault(item.scenarioId(), System.nanoTime()))
-                / 1_000_000);
+        Long startedAt = started.get(item.scenarioId());
+        row.put("durationMs", startedAt == null ? 0L : (System.nanoTime() - startedAt) / 1_000_000);
         Throwable error = result.getThrowable().orElse(null);
         if (error != null) {
             row.putAll(failure(error));
         }
-        row.put("observations", observations.getOrDefault(item.scenarioId(), Map.of()));
-        var observed = observations.getOrDefault(item.scenarioId(), Map.of());
+        Map<String, String> observed = observations.remove(item.scenarioId());
+        if (observed == null) {
+            observed = Map.of();
+        }
+        row.put("observations", observed);
         String phase = isPrerequisite(error)
             || hasCause(error, com.jdbctest.extension.TargetConnectionException.class)
             ? "PREPARATION"
@@ -151,7 +154,7 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
         row.put("contractInvoked", !isPrerequisite(error)
             && !hasCause(error, com.jdbctest.extension.TargetConnectionException.class)
             && ("EXECUTION".equals(phase)
-                || observed.containsKey("jdbc.phaseDurationMs.EXECUTION")));
+            || observed.containsKey("jdbc.phaseDurationMs.EXECUTION")));
         Map<String, Long> durations = new LinkedHashMap<>();
         observed.forEach((name, duration) -> {
             if (name.startsWith("jdbc.phaseDurationMs.")) {
@@ -163,7 +166,8 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
         if (isPrerequisite(error)) {
             Throwable cause = error;
             for (int depth = 0; cause != null && depth < 10
-                && !(cause instanceof com.jdbctest.extension.ExecutionPrerequisiteException); depth++) {
+                && !(cause instanceof com.jdbctest.extension.ExecutionPrerequisiteException);
+                depth++) {
                 cause = cause.getCause();
             }
             if (cause instanceof com.jdbctest.extension.ExecutionPrerequisiteException prerequisite) {
@@ -244,7 +248,8 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
             }
             value = cause instanceof com.jdbctest.extension.ExecutionPrerequisiteException missing
                 && missing.blockedBy() != null ? "BLOCKED_PREREQUISITE" : "PREREQUISITE_UNMET";
-        } else if (hasCause(error, com.jdbctest.extension.JdbcContracts.UnsupportedAllowedException.class)) {
+        } else if (hasCause(error,
+            com.jdbctest.extension.JdbcContracts.UnsupportedAllowedException.class)) {
             value = "UNSUPPORTED_ALLOWED";
             conforms = true;
         } else if (hasCause(error, java.util.concurrent.TimeoutException.class)) {
@@ -361,19 +366,31 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
             Throwable error = branch.getValue();
             StringBuilder part = new StringBuilder();
             part.append(traceText(branch.getKey() + ": " + error.getClass().getName() + ": "
-                + Objects.toString(error.getMessage(), ""), Math.min(600, budget / 3)))
+                    + Objects.toString(error.getMessage(), ""), Math.min(600, budget / 3)))
                 .append('\n');
             StackTraceElement[] frames = error.getStackTrace();
-            int index = 0;
-            while (index < frames.length && index < STACK_FRAME_LIMIT) {
-                String frame = traceText("\tat " + frames[index], 500) + "\n";
+            int limit = Math.min(frames.length, STACK_FRAME_LIMIT);
+            StringBuilder rawFrames = new StringBuilder(limit * 64);
+            for (int index = 0; index < limit; index++) {
+                rawFrames.append("\tat ").append(frames[index]).append('\n');
+            }
+            String safeFrames = CredentialSanitizer.sanitize(rawFrames.toString());
+            int appended = 0;
+            int lineStart = 0;
+            while (lineStart < safeFrames.length() && appended < limit) {
+                int lineEnd = safeFrames.indexOf('\n', lineStart);
+                String line = lineEnd < 0 ? safeFrames.substring(lineStart)
+                    : safeFrames.substring(lineStart, lineEnd);
+                lineStart = lineEnd < 0 ? safeFrames.length() : lineEnd + 1;
+                String frame = (line.length() <= 500 ? line
+                    : line.substring(0, 500 - TRUNCATED.length()) + TRUNCATED) + "\n";
                 if (part.length() + frame.length() + TRUNCATED.length() > budget) {
                     break;
                 }
                 part.append(frame);
-                index++;
+                appended++;
             }
-            if (index < frames.length) {
+            if (appended < frames.length) {
                 part.append(TRUNCATED);
             }
             result.append(part);
@@ -433,7 +450,7 @@ final class WorkerExecutionEvidence implements TestExecutionListener {
             return "NO_TESTS_EXECUTED";
         }
         if (results.values().stream()
-            .anyMatch(row -> Set.of("FAILED", "ABORTED").contains(row.get("status"))
+            .anyMatch(row -> FAILURE_STATUSES.contains(row.get("status"))
                 && !"UNSUPPORTED_ALLOWED".equals(row.get("conclusion")))) {
             return "TEST_FAILURE";
         }

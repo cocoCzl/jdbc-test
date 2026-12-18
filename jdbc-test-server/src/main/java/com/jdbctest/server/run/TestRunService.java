@@ -77,9 +77,15 @@ final class TestRunService {
             throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "DESTRUCTIVE_CONSENT_REQUIRED",
                 "Destructive test consent is required");
         }
+        if (request.budgetSeconds() != null
+            && (request.budgetSeconds() < 60 || request.budgetSeconds() > 7200)) {
+            throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_BUDGET",
+                "Budget must be between 60 and 7200 seconds");
+        }
         transactions.executeWithoutResult(tx -> {
             var connection = connections.findById(request.connectionId()).orElseThrow(
-                () -> problem(HttpStatus.NOT_FOUND, "CONNECTION_NOT_FOUND", "Connection was not found"));
+                () -> problem(HttpStatus.NOT_FOUND, "CONNECTION_NOT_FOUND",
+                    "Connection was not found"));
             requireActiveConnection(connection);
         });
         var source = catalog.catalog();
@@ -112,7 +118,7 @@ final class TestRunService {
             com.jdbctest.catalog.ExecutionScope scope = new com.jdbctest.catalog.ExecutionScope(
                 connection.getExecutionDatabase(), connection.getExecutionSchema());
             var definition = adapters.required(connection.getAdapterId());
-            var adapterSnapshot = AdapterResponse.from(definition);
+            var adapterSnapshot = adapters.snapshot(connection.getAdapterId());
             if (request.expectedAdapterFingerprint() != null
                 && !request.expectedAdapterFingerprint().equals(adapterSnapshot.fingerprint())) {
                 throw problem(HttpStatus.CONFLICT, "ADAPTER_CHANGED",
@@ -120,7 +126,8 @@ final class TestRunService {
             }
             com.jdbctest.catalog.AdapterExecutionConfig adapterExecution;
             try {
-                adapterExecution = definition.execution().requireDialect(connection.getSqlDialect());
+                adapterExecution = definition.execution()
+                    .requireDialect(connection.getSqlDialect());
             } catch (IllegalArgumentException exception) {
                 throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "ADAPTER_DIALECT_UNSUPPORTED",
                     "Selected dialect has no matching adapter resources");
@@ -151,7 +158,8 @@ final class TestRunService {
                 JdbcUrlSanitizer.sanitize(connection.getJdbcUrl()), driver.getName(),
                 driver.getVendor(),
                 driver.getVersion(), driver.getDriverClass(), driver.getPackageFingerprint());
-            run.setName(request.name() == null || request.name().isBlank() ? null : request.name().strip());
+            run.setName(
+                request.name() == null || request.name().isBlank() ? null : request.name().strip());
             run.setTotalCases(selection.scenarios().size());
             var execution = new java.util.LinkedHashMap<String, Object>();
             execution.put("testDomain", "JDBC_CONTRACT");
@@ -166,30 +174,47 @@ final class TestRunService {
             execution.put("adapterExecution", adapterExecution);
             execution.put("adapterSnapshot", adapterSnapshot);
             execution.put("dataSources", driver.getDataSources().toMap());
+            Set<String> selectedIds = new java.util.HashSet<>(selection.scenarios().size() * 2);
+            for (RunCatalogService.Scenario item : selection.scenarios()) {
+                selectedIds.add(item.id());
+            }
+            java.util.Map<String, RunCatalogService.Module> modulesById =
+                new java.util.HashMap<>(source.modules().size() * 2);
+            for (RunCatalogService.Module module : source.modules()) {
+                modulesById.put(module.id(), module);
+            }
+            long catalogCount = 0;
+            java.util.List<String> notApplicable = new java.util.ArrayList<>();
+            java.util.List<String> userExcluded = new java.util.ArrayList<>();
+            for (RunCatalogService.Scenario item : source.scenarios()) {
+                if (item.selectionEntry().appliesTo(connection.getAdapterId())) {
+                    catalogCount++;
+                    if (!selectedIds.contains(item.id())) {
+                        userExcluded.add(item.id());
+                    }
+                } else {
+                    notApplicable.add(item.id());
+                }
+            }
+            java.util.List<com.jdbctest.catalog.TestCaseDescriptor> selectedMetadata =
+                new java.util.ArrayList<>(selection.scenarios().size());
+            for (RunCatalogService.Scenario item : selection.scenarios()) {
+                RunCatalogService.Module module = modulesById.get(item.moduleId());
+                if (module == null) {
+                    throw new java.util.NoSuchElementException(
+                        "Unknown module: " + item.moduleId());
+                }
+                selectedMetadata.add(item.descriptor(module));
+            }
             execution.put("selection", java.util.Map.of(
                 "catalogVersion", source.catalogVersion(), "semanticsVersion", 2,
                 "profile", selection.profile(), "modules", names(request.modules()),
                 "includeScenarios", names(request.includeScenarios()),
                 "excludeScenarios", names(request.excludeScenarios()),
-                "catalogCount", source.scenarios().stream()
-                    .filter(item -> item.selectionEntry().appliesTo(connection.getAdapterId())).count(),
-                "notApplicable", source.scenarios().stream()
-                    .filter(item -> !item.selectionEntry().appliesTo(connection.getAdapterId()))
-                    .map(RunCatalogService.Scenario::id).toList(),
-                "userExcluded", source.scenarios().stream()
-                    .filter(item -> item.selectionEntry().appliesTo(connection.getAdapterId()))
-                    .map(RunCatalogService.Scenario::id)
-                    .filter(id -> selection.scenarios().stream()
-                        .noneMatch(item -> item.id().equals(id)))
-                    .toList(), "selectedMetadata", selection.scenarios().stream()
-                    .map(item -> item.descriptor(source.modules().stream()
-                        .filter(module -> module.id().equals(item.moduleId()))
-                        .findFirst().orElseThrow())).toList()));
-            if (request.budgetSeconds() != null
-                && (request.budgetSeconds() < 60 || request.budgetSeconds() > 7200)) {
-                throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_BUDGET",
-                    "Budget must be between 60 and 7200 seconds");
-            }
+                "catalogCount", catalogCount,
+                "notApplicable", notApplicable,
+                "userExcluded", userExcluded,
+                "selectedMetadata", selectedMetadata));
             execution.put("budgetMs", request.budgetSeconds() == null
                 ? executionProperties.getRunTimeout().toMillis() : request.budgetSeconds() * 1000L);
             execution.put("caseTimeoutMs", 60_000L);
@@ -199,16 +224,18 @@ final class TestRunService {
             run.freezeExecutionInput(
                 mapper.writeValueAsString(execution));
             runs.save(run);
-            selected.saveAll(selection.scenarios().stream()
+            var selectedRows = selection.scenarios().stream()
                 .map(item -> new TestRunSelectedScenarioEntity(run, item.id(), item.moduleId()))
+                .toList();
+            selected.saveAll(selectedRows);
+            modules.saveAll(selection.modules().stream()
+                .map(item -> new TestRunModuleEntity(run, item.id(), item.name()))
                 .toList());
-            selection.modules()
-                .forEach(
-                    item -> modules.save(new TestRunModuleEntity(run, item.id(), item.name())));
             credentials.save(
                 new TestRunCredentialEntity(run.getId(), encryption.encrypt(password)));
             return response(run,
-                selection.modules().stream().map(RunCatalogService.Module::id).toList());
+                selection.modules().stream().map(RunCatalogService.Module::id).toList(),
+                ExecutionAccounting.of(run, selectedRows), null, false, run.getExecutionInput());
         });
         scheduler.enqueue(response.id());
         return response;
@@ -230,7 +257,7 @@ final class TestRunService {
     }
 
     TestRunResponse get(UUID id) {
-        return transactions.execute(status -> response(requiredRun(id), moduleIds(id)));
+        return transactions.execute(status -> response(requiredRun(id)));
     }
 
     org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribe(UUID id,
@@ -238,7 +265,7 @@ final class TestRunService {
         return transactions.execute(tx -> {
             TestRunEntity run = runs.findForUpdate(id).orElseThrow(
                 () -> problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found"));
-            var emitter = events.subscribe(id, response(run, moduleIds(id)), whenTransportReady);
+            var emitter = events.subscribe(id, response(run), whenTransportReady);
             if (TestRunStateTransitions.terminal(run.getStatus())) {
                 events.complete(id);
             }
@@ -259,21 +286,26 @@ final class TestRunService {
         var primary = page(page, size, sort, RUN_SORTS, "createdAt,desc");
         var pageable = primary.withSort(primary.getSort().and(Sort.by("id")));
         return transactions.execute(tx -> {
-            org.springframework.data.jpa.domain.Specification<TestRunEntity> filter = statusGroup != null
-                ? groupFilter(statusGroup) : (root, query, builder) -> status == null
+            org.springframework.data.jpa.domain.Specification<TestRunEntity> filter =
+                statusGroup != null
+                    ? groupFilter(statusGroup) : (root, query, builder) -> status == null
                     ? builder.conjunction() : builder.equal(root.get("status"), status);
             var value = runs.findBy(filter, query -> query.as(RunListView.class).page(pageable));
             var ids = value.getContent().stream().map(RunListView::getId).toList();
-            var selections = ids.isEmpty() ? java.util.Map.<UUID, List<TestRunSelectedScenarioRepository.SelectionCounts>>of()
+            var selections = ids.isEmpty()
+                ? java.util.Map.<UUID, List<TestRunSelectedScenarioRepository.SelectionCounts>>of()
                 : selected.summarize(ids).stream().collect(java.util.stream.Collectors.groupingBy(
                     TestRunSelectedScenarioRepository.SelectionCounts::getRunId));
             var contracts = contractSummaries(ids);
             var items = value.getContent().stream().map(run -> {
                 var counts = selections.getOrDefault(run.getId(), List.of());
-                return response(run, counts.stream().map(TestRunSelectedScenarioRepository.SelectionCounts::getModuleId)
-                    .sorted().toList(), ExecutionAccounting.summary(run, counts), contracts.get(run.getId()), true, run.getExecutionSummary());
+                return response(run, counts.stream()
+                        .map(TestRunSelectedScenarioRepository.SelectionCounts::getModuleId)
+                        .sorted().toList(), ExecutionAccounting.summary(run, counts),
+                    contracts.get(run.getId()), true, run.getExecutionSummary());
             }).toList();
-            return new PageResponse<>(items, value.getNumber(), value.getSize(), value.getTotalElements(),
+            return new PageResponse<>(items, value.getNumber(), value.getSize(),
+                value.getTotalElements(),
                 value.getTotalPages());
         });
     }
@@ -284,7 +316,9 @@ final class TestRunService {
         var pageable = primary.withSort(primary.getSort().and(Sort.by("scenarioId")));
         String module = moduleId == null || moduleId.isBlank() ? null : moduleId;
         return transactions.execute(tx -> {
-            requiredRun(runId);
+            if (!runs.existsById(runId)) {
+                throw problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found");
+            }
             var value = status != null && module != null
                 ? results.findByRun_IdAndStatusAndModuleId(runId, status, module, pageable)
                 : status != null ? results.findByRun_IdAndStatus(runId, status, pageable)
@@ -302,7 +336,7 @@ final class TestRunService {
             if (!TestRunStateTransitions.terminal(run.getStatus())) {
                 throw problem(HttpStatus.CONFLICT, "RUN_NOT_FINISHED", "Run has not finished");
             }
-            return new RunReportResponse(response(run, moduleIds(id)),
+            return new RunReportResponse(response(run),
                 results.findByRun_IdAndStatusIn(id,
                         List.of(TestCaseResultStatus.FAILED, TestCaseResultStatus.ABORTED)).stream()
                     .map(this::result)
@@ -360,7 +394,7 @@ final class TestRunService {
                     java.util.Locale.ROOT)), names(request.modules()),
                 names(request.includeScenarios()), names(request.excludeScenarios()));
             var ids = Set.copyOf(com.jdbctest.catalog.ScenarioSelection.resolve(source.scenarios()
-                .stream().map(RunCatalogService.Scenario::selectionEntry).toList(), selection,
+                    .stream().map(RunCatalogService.Scenario::selectionEntry).toList(), selection,
                 adapterId));
             if (ids.isEmpty()) {
                 throw new IllegalArgumentException("Selection resolved to no scenarios");
@@ -372,7 +406,8 @@ final class TestRunService {
                 .toList();
             return new ResolvedSelection(selection.profile().name(), rows, resolvedModules);
         } catch (IllegalArgumentException exception) {
-            throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_SELECTION", exception.getMessage());
+            throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_SELECTION",
+                exception.getMessage());
         }
     }
 
@@ -397,30 +432,28 @@ final class TestRunService {
             message -> problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message));
     }
 
-    private List<String> moduleIds(UUID runId) {
-        return selected.summarize(List.of(runId)).stream()
-            .map(TestRunSelectedScenarioRepository.SelectionCounts::getModuleId).sorted().toList();
-    }
-
     private org.springframework.data.jpa.domain.Specification<TestRunEntity> groupFilter(
         TestRunStatusGroup group) {
         if (group != TestRunStatusGroup.COMPLETED && group != TestRunStatusGroup.ABNORMAL) {
             return (root, query, builder) -> root.get("status").in(group.statuses());
         }
-        // Match historical evidence using indexed correlated counts, before pagination/count.
+        // Match historical evidence using indexed correlated checks, before pagination/count.
         // JSON-derived flags are backfilled once by V15 and maintained by entity setters.
         return (root, query, builder) -> {
             var total = query.subquery(Long.class);
             var all = total.from(TestRunSelectedScenarioEntity.class);
-            total.select(builder.count(all)).where(builder.equal(all.get("run").get("id"), root.get("id")));
-            var started = query.subquery(Long.class);
+            total.select(builder.count(all))
+                .where(builder.equal(all.get("run").get("id"), root.get("id")));
+            var started = query.subquery(Integer.class);
             var begun = started.from(TestRunSelectedScenarioEntity.class);
-            started.select(builder.count(begun)).where(builder.equal(begun.get("run").get("id"), root.get("id")),
-                builder.isNotNull(begun.get("executionStartedAt")));
-            var missing = query.subquery(Long.class);
+            started.select(builder.literal(1))
+                .where(builder.equal(begun.get("run").get("id"), root.get("id")),
+                    builder.isNotNull(begun.get("executionStartedAt")));
+            var missing = query.subquery(Integer.class);
             var unfinished = missing.from(TestRunSelectedScenarioEntity.class);
-            missing.select(builder.count(unfinished)).where(builder.equal(unfinished.get("run").get("id"), root.get("id")),
-                builder.isNull(unfinished.get("resultStatus")));
+            missing.select(builder.literal(1))
+                .where(builder.equal(unfinished.get("run").get("id"), root.get("id")),
+                    builder.isNull(unfinished.get("resultStatus")));
             var historical = builder.and(
                 builder.equal(root.get("status"), TestRunStatus.FAILED),
                 builder.isTrue(root.get("workerReportValidated")),
@@ -429,11 +462,15 @@ final class TestRunService {
                 builder.equal(root.get("evidenceVersion"), 2),
                 builder.gt(root.get("totalCases"), 0),
                 builder.equal(root.get("completedCases"), root.get("totalCases")),
-                builder.equal(total, root.get("totalCases")), builder.gt(started, 0L), builder.equal(missing, 0L),
-                builder.gt(builder.diff(builder.diff(root.<Integer>get("completedCases"), root.<Integer>get("passed")),
+                builder.equal(total, root.get("totalCases")), builder.exists(started),
+                builder.not(builder.exists(missing)),
+                builder.gt(builder.diff(
+                    builder.diff(root.<Integer>get("completedCases"), root.<Integer>get("passed")),
                     root.<Integer>get("skipped")), 0),
-                builder.isTrue(root.get("cleanupSucceeded")), builder.isTrue(root.get("executionIssuesEmpty")),
-                builder.or(builder.isNull(root.get("workerExitCode")), builder.equal(root.get("workerExitCode"), 4)));
+                builder.isTrue(root.get("cleanupSucceeded")),
+                builder.isTrue(root.get("executionIssuesEmpty")),
+                builder.or(builder.isNull(root.get("workerExitCode")),
+                    builder.equal(root.get("workerExitCode"), 4)));
             // SQL NULL means insufficient historical evidence, never a completed failure.
             var confirmed = builder.isTrue(builder.coalesce(historical, false));
             var states = root.get("status").in(group.statuses());
@@ -442,19 +479,42 @@ final class TestRunService {
         };
     }
 
-    private TestRunResponse response(TestRunEntity run, List<String> moduleIds) {
-        var rows = selected.findByRun_IdOrderByScenarioId(run.getId());
-        return response(run, moduleIds, ExecutionAccounting.of(run, rows),
-            contractSummaries(List.of(run.getId())).get(run.getId()), false, run.getExecutionInput());
+    private TestRunResponse response(TestRunEntity run) {
+        return response(run, sanitizeExecutionInput(run.getExecutionInput()));
     }
 
-    private TestRunResponse response(TestRunView run, List<String> moduleIds, ExecutionAccounting accounting,
-        java.util.Map<String, Long> contracts, boolean summary, String executionInput) {
-        var input = executionInput == null ? mapper.createObjectNode()
+    private TestRunResponse response(TestRunEntity run, tools.jackson.databind.JsonNode input) {
+        var rows = selected.findByRun_IdOrderByScenarioId(run.getId());
+        List<String> moduleIds = rows.stream()
+            .map(TestRunSelectedScenarioEntity::getModuleId)
+            .distinct()
+            .sorted()
+            .toList();
+        return response(run, moduleIds, ExecutionAccounting.of(run, rows),
+            contractSummaries(List.of(run.getId())).get(run.getId()), false, input);
+    }
+
+    private tools.jackson.databind.JsonNode sanitizeExecutionInput(String executionInput) {
+        return executionInput == null ? mapper.createObjectNode()
             : JdbcUrlSanitizer.sanitizeTree(executionInput);
+    }
+
+    private TestRunResponse response(TestRunView run, List<String> moduleIds,
+        ExecutionAccounting accounting,
+        java.util.Map<String, Long> contracts, boolean summary, String executionInput) {
+        return response(run, moduleIds, accounting, contracts, summary,
+            sanitizeExecutionInput(executionInput));
+    }
+
+    private TestRunResponse response(TestRunView run, List<String> moduleIds,
+        ExecutionAccounting accounting,
+        java.util.Map<String, Long> contracts, boolean summary,
+        tools.jackson.databind.JsonNode input) {
         Long duration = run.getStartedAt() == null ? null : Duration.between(run.getStartedAt(),
             run.getFinishedAt() == null ? Instant.now() : run.getFinishedAt()).toMillis();
-        return new TestRunResponse(run.getId(), run.getEventSequence(), run.getStatus(), run.getProfile(),
+        boolean historical = RunExecutionOutcome.historicalCaseFailure(run, accounting);
+        return new TestRunResponse(run.getId(), run.getEventSequence(), run.getStatus(),
+            run.getProfile(),
             new TestRunResponse.ConnectionSnapshot(run.getConnectionNameSnapshot(),
                 run.getDatabaseTypeSnapshot(), run.getAdapterIdSnapshot(),
                 JdbcUrlSanitizer.sanitize(run.getJdbcUrlSanitizedSnapshot())),
@@ -466,19 +526,22 @@ final class TestRunService {
             run.getStartedAt(), run.getFinishedAt(), duration,
             JdbcUrlSanitizer.sanitize(run.getFailureReason()),
             accounting,
-            scopeSnapshot(input), issueSnapshot(run), cleanupSnapshot(run), selectionSnapshot(input, summary),
+            scopeSnapshot(input), issueSnapshot(run), cleanupSnapshot(run),
+            selectionSnapshot(input, summary),
             input.has("sqlPackage") ? null : contracts, adapterSnapshot(input),
-            input.get("sqlPackage"), run.getWorkerTerminationReason(), run.isWorkerReportValidated(),
+            input.get("sqlPackage"), run.getWorkerTerminationReason(),
+            run.isWorkerReportValidated(),
             input.path("adapterExecution").path("dialect").asString(null), run.getName(),
-            RunExecutionOutcome.of(run, accounting),
-            RunExecutionOutcome.historicalCaseFailure(run, accounting), run.getWorkerArtifactSha256(),
+            RunExecutionOutcome.of(run.getStatus(), historical),
+            historical, run.getWorkerArtifactSha256(),
             run.getWorkerExitCode(),
             run.getWorkerFinalEvent() == null ? null
                 : mapper.readTree(run.getWorkerFinalEvent()));
     }
 
     @SuppressWarnings("unchecked")
-    private java.util.Map<String, Object> selectionSnapshot(tools.jackson.databind.JsonNode frozen, boolean summary) {
+    private java.util.Map<String, Object> selectionSnapshot(tools.jackson.databind.JsonNode frozen,
+        boolean summary) {
         if (!frozen.has("selection")) {
             return java.util.Map.of();
         }
@@ -503,11 +566,13 @@ final class TestRunService {
             return summaries;
         }
         for (var row : results.summarize(ids)) {
-            var counts = summaries.computeIfAbsent(row.getRunId(), key -> new java.util.LinkedHashMap<>());
+            var counts = summaries.computeIfAbsent(row.getRunId(),
+                key -> new java.util.LinkedHashMap<>());
             if (row.getConclusion() != null) {
                 counts.merge(row.getConclusion(), row.getTotal(), Long::sum);
             }
-            if ("NOT_EVALUATED".equals(row.getConclusion()) && "SUITE".equals(row.getRequirementScope())) {
+            if ("NOT_EVALUATED".equals(row.getConclusion()) && "SUITE".equals(
+                row.getRequirementScope())) {
                 counts.merge("SUITE_REQUIREMENT_UNMET", row.getTotal(), Long::sum);
             }
             if (row.getInvoked()) {
@@ -553,9 +618,8 @@ final class TestRunService {
             if (!TestRunStateTransitions.terminal(run.getStatus())) {
                 throw problem(HttpStatus.CONFLICT, "RUN_NOT_FINISHED", "Run has not finished");
             }
-            var value = response(run, moduleIds(id));
-            var frozenInput = run.getExecutionInput() == null ? mapper.createObjectNode()
-                : JdbcUrlSanitizer.sanitizeTree(run.getExecutionInput());
+            var frozenInput = sanitizeExecutionInput(run.getExecutionInput());
+            var value = response(run, frozenInput);
             java.util.Map<String, Object> report = new java.util.LinkedHashMap<>();
             report.put("report_schema_version", "2.0.0");
             report.put("runId", id);
@@ -601,18 +665,26 @@ final class TestRunService {
                     "completed", accounting.completed(),
                     "passed", accounting.passed(), "failed", accounting.failed(), "skipped",
                     accounting.skipped(), "aborted", accounting.aborted()));
-            report.put("selected",
-                accounting.scenarios().stream().map(ExecutionAccounting.Scenario::scenarioId)
-                    .toList());
-            report.put("started",
-                accounting.scenarios().stream().filter(row -> row.startedAt() != null)
-                    .map(ExecutionAccounting.Scenario::scenarioId).toList());
-            report.put("notRun",
-                accounting.scenarios().stream().filter(row -> row.state().equals("NOT_RUN"))
-                    .map(ExecutionAccounting.Scenario::scenarioId).toList());
-            report.put("incomplete",
-                accounting.scenarios().stream().filter(row -> row.state().equals("INCOMPLETE"))
-                    .map(ExecutionAccounting.Scenario::scenarioId).toList());
+            java.util.List<String> selectedScenarios =
+                new java.util.ArrayList<>(accounting.scenarios().size());
+            java.util.List<String> startedScenarios = new java.util.ArrayList<>();
+            java.util.List<String> notRunScenarios = new java.util.ArrayList<>();
+            java.util.List<String> incompleteScenarios = new java.util.ArrayList<>();
+            for (ExecutionAccounting.Scenario row : accounting.scenarios()) {
+                selectedScenarios.add(row.scenarioId());
+                if (row.startedAt() != null) {
+                    startedScenarios.add(row.scenarioId());
+                }
+                if ("NOT_RUN".equals(row.state())) {
+                    notRunScenarios.add(row.scenarioId());
+                } else if ("INCOMPLETE".equals(row.state())) {
+                    incompleteScenarios.add(row.scenarioId());
+                }
+            }
+            report.put("selected", selectedScenarios);
+            report.put("started", startedScenarios);
+            report.put("notRun", notRunScenarios);
+            report.put("incomplete", incompleteScenarios);
             report.put("issues", value.executionIssues());
             report.put("scenario_results", results.findByRun_Id(id).stream()
                 .collect(
@@ -646,7 +718,8 @@ final class TestRunService {
             var node = JdbcUrlSanitizer.sanitizeTree(raw);
             if (node != null && node.isObject()) {
                 return mapper.convertValue(node,
-                    new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() { });
+                    new tools.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {
+                    });
             }
         } catch (tools.jackson.core.JacksonException exception) {
             org.slf4j.LoggerFactory.getLogger(TestRunService.class)

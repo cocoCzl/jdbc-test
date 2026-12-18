@@ -26,6 +26,14 @@ public class TestRunEntity implements TestRunView {
     @Column(name = "execution_issues_empty", nullable = false)
     private boolean executionIssuesEmpty = true;
 
+    public boolean isCleanupSucceeded() {
+        return cleanupSucceeded;
+    }
+
+    public boolean isExecutionIssuesEmpty() {
+        return executionIssuesEmpty;
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -145,7 +153,8 @@ public class TestRunEntity implements TestRunView {
 
     void setCleanupEvidence(String value) {
         cleanupEvidence = value;
-        cleanupSucceeded = "SUCCESS".equals(RunExecutionOutcome.evidence(value).path("status").asString());
+        cleanupSucceeded = "SUCCESS".equals(
+            RunExecutionOutcome.evidence(value).path("status").asString());
     }
 
     public String getWorkerTerminationReason() {
@@ -209,7 +218,8 @@ public class TestRunEntity implements TestRunView {
 
     void freezeExecutionInput(String value) {
         executionInput = value;
-        executionSummary = value == null ? null : RunInputSummary.compact(RunExecutionOutcome.evidence(value)).toString();
+        executionSummary = value == null ? null
+            : RunInputSummary.compact(RunExecutionOutcome.evidence(value)).toString();
         evidenceVersion = 2;
     }
 

@@ -15,7 +15,9 @@ import java.sql.Statement;
 import java.util.Map;
 import java.util.regex.Pattern;
 import javax.sql.DataSource;
+import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 public final class JdbcContext {
 
@@ -54,12 +56,21 @@ public final class JdbcContext {
                 config.db.username,
                 config.db.password, config.db.properties))
             : createHikariDataSource(config);
-        closeDataSource(dataSource);
-        dataSource = replacement;
-        // Inspect the raw connection before auto-namespace creation or scoped fixture access.
-        publishAndValidateMetadata(config);
-        provisionNamespace(config);
-        dataSource = new ScopedDataSource(dataSource, config);
+        try {
+            // Inspect the raw connection before auto-namespace creation or scoped fixture access.
+            publishAndValidateMetadata(config, replacement);
+            provisionNamespace(config, replacement);
+        } catch (RuntimeException | Error failure) {
+            try {
+                closeDataSource(replacement);
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            throw failure;
+        }
+        DataSource previous = dataSource;
+        dataSource = new ScopedDataSource(replacement, config);
+        closeDataSource(previous);
     }
 
     private static HikariDataSource createHikariDataSource(Config config) {
@@ -94,7 +105,7 @@ public final class JdbcContext {
         }
     }
 
-    private static void provisionNamespace(Config config) {
+    private static void provisionNamespace(Config config, DataSource source) {
         if (namespace == null) {
             return;
         }
@@ -112,7 +123,7 @@ public final class JdbcContext {
             }
             objects.recordNamespaceProvisioning("CREATING");
             try {
-                executeRaw(expand(namespace.createSql, config));
+                executeRaw(source, expand(namespace.createSql, config));
                 objects.recordNamespaceProvisioning("CREATED_RETAINED");
             } catch (RuntimeException e) {
                 objects.recordNamespaceProvisioning("UNKNOWN");
@@ -138,11 +149,11 @@ public final class JdbcContext {
         return metadataEvidence;
     }
 
-    private static void publishAndValidateMetadata(Config config) {
+    private static void publishAndValidateMetadata(Config config, DataSource source) {
         Map<String, Object> evidence = new java.util.LinkedHashMap<>();
         evidence.put("status", "UNKNOWN");
         metadataEvidence = Map.copyOf(evidence);
-        try (Connection connection = dataSource.getConnection()) {
+        try (Connection connection = source.getConnection()) {
             DatabaseMetaData meta = connection.getMetaData();
             String product = nullToEmpty(meta.getDatabaseProductName());
             com.jdbctest.catalog.ExecutionSupport.requireActive(product);
@@ -167,7 +178,8 @@ public final class JdbcContext {
                 + "\",\"driverVersion\":\"" + json(driverVersion)
                 + "\",\"timeZone\":\"" + json(java.util.TimeZone.getDefault().getID())
                 + "\",\"locale\":\"" + json(java.util.Locale.getDefault().toLanguageTag())
-                + "\",\"charset\":\"" + json(java.nio.charset.Charset.defaultCharset().name()) + "\"}");
+                + "\",\"charset\":\"" + json(java.nio.charset.Charset.defaultCharset().name())
+                + "\"}");
             validateRegex("数据库产品", product, config.db.expectedDatabaseProductRegex);
             validateRegex("JDBC 驱动", driver, config.db.expectedDriverNameRegex);
             validateVersion("数据库版本", productVersion, config.db.databaseVersionMin,
@@ -234,6 +246,7 @@ public final class JdbcContext {
 
     @SuppressWarnings("unchecked")
     static Map<String, Object> loadPoolConfig(String assetId, String poolProfileDir) {
+        Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
         if (poolProfileDir.startsWith("classpath:")) {
             String resource =
                 "/" + poolProfileDir.substring("classpath:".length()) + "/" + assetId + ".yaml";
@@ -241,7 +254,8 @@ public final class JdbcContext {
                 if (input == null) {
                     throw new IllegalArgumentException("Missing packaged pool profile");
                 }
-                return (Map<String, Object>) new Yaml().load(input);
+                Map<String, Object> loaded = yaml.load(input);
+                return loaded == null ? Map.of() : loaded;
             } catch (java.io.IOException exception) {
                 throw new IllegalStateException("Cannot read packaged pool profile", exception);
             }
@@ -251,7 +265,8 @@ public final class JdbcContext {
             path = Path.of(poolProfileDir, assetId + ".yaml");
         }
         try (InputStream in = new FileInputStream(path.toFile())) {
-            return (Map<String, Object>) new Yaml().load(in);
+            Map<String, Object> loaded = yaml.load(in);
+            return loaded == null ? Map.of() : loaded;
         } catch (Exception e) {
             System.err.println(
                 "[WARN] 加载连接池配置失败: " + path.toAbsolutePath() + " - " + e.getMessage());
@@ -290,8 +305,8 @@ public final class JdbcContext {
         return dataSource.getConnection();
     }
 
-    private static void executeRaw(String sql) {
-        try (Connection connection = dataSource.getConnection();
+    private static void executeRaw(DataSource source, String sql) {
+        try (Connection connection = source.getConnection();
             Statement statement = connection.createStatement()) {
             statement.execute(sql);
         } catch (SQLException e) {
@@ -333,14 +348,18 @@ public final class JdbcContext {
     }
 
     public static void shutdown() {
-        if (dataSource == null) {
-            return;
-        }
+        DataSource current = dataSource;
         try {
-            cleanupObjects();
-            closeDataSource(dataSource);
+            if (current != null) {
+                try {
+                    cleanupObjects();
+                } finally {
+                    closeDataSource(current);
+                }
+            }
         } finally {
             dataSource = null;
+            objects = null;
             namespace = null;
             isolatedDriver = null;
         }
