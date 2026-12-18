@@ -1,11 +1,15 @@
 import { RunPassword, type RunPasswordMode } from "./run-password";
 import { TestSelection } from "./test-selection";
-import { useTestSelection, missingPrerequisites } from "./test-selection-state";
+import {
+  useTestSelection,
+  missingPrerequisites,
+  type InitialSelectionPreset,
+} from "./test-selection-state";
 import { NewRunConnectionStep } from "./new-run-connection-step";
 import { NewRunReviewStep } from "./new-run-review-step";
 import { Card } from "@/components/ui/card";
 import { adaptersApi, adapterKeys } from "@/api/adapters";
-import { runSelectionName } from "@/lib/presentation";
+import { runSelectionName, runTitle } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useMemo, useRef, useState } from "react";
@@ -40,6 +44,7 @@ export default function NewRun() {
   const client = useQueryClient();
   const [search] = useSearchParams();
   const presetId = search.get("connectionId");
+  const fromRunId = search.get("fromRun");
   const [step, setStep] = useState(0);
   const [name, setName] = useState<string | null>(null);
   const [nameTime] = useState(() => new Date().toISOString());
@@ -47,7 +52,7 @@ export default function NewRun() {
   const [adapterFilter, setAdapterFilter] = useState("");
   const [connection, setConnection] = useState<Connection | null>(null);
   const [driver, setDriver] = useState<DriverSummary | null>(null);
-  const [budgetDraft, setBudgetDraft] = useState("1800");
+  const [budgetOverride, setBudgetOverride] = useState<string | null>(null);
   const [consent, setConsent] = useState(false);
   const [credentials, setCredentials] = useState<{
     connectionId: string; mode: RunPasswordMode; password: string;
@@ -55,6 +60,12 @@ export default function NewRun() {
   const [error, setError] = useState<string | Error | null>(null);
   const submitting = useRef(false);
   const params = { page, size: 12, sort: "name,asc", adapterId: adapterFilter || undefined };
+  const sourceRun = useQuery({
+    queryKey: runsKeys.detail(fromRunId ?? ""),
+    queryFn: ({ signal }) => runsApi.get(fromRunId!, signal),
+    enabled: !!fromRunId,
+    retry: false,
+  });
   const adapters = useQuery({
     queryKey: adapterKeys.all,
     queryFn: ({ signal }) => adaptersApi.list(signal),
@@ -64,20 +75,44 @@ export default function NewRun() {
     queryKey: connectionsKeys.list(params),
     queryFn: ({ signal }) => connectionsApi.list(params, signal),
   });
+  const effectiveConnectionId = presetId ?? sourceRun.data?.connection.id ?? null;
   const preset = useQuery({
-    queryKey: connectionsKeys.detail(presetId ?? ""),
-    queryFn: ({ signal }) => connectionsApi.get(presetId!, signal),
-    enabled: !!presetId,
+    queryKey: connectionsKeys.detail(effectiveConnectionId ?? ""),
+    queryFn: ({ signal }) => connectionsApi.get(effectiveConnectionId!, signal),
+    enabled: !!effectiveConnectionId,
+    retry: false,
+  });
+  const sourceDriverId = fromRunId ? sourceRun.data?.driver.id ?? null : null;
+  const presetDriver = useQuery({
+    queryKey: driversKeys.detail(sourceDriverId ?? ""),
+    queryFn: ({ signal }) => driversApi.get(sourceDriverId!, signal),
+    enabled: !!sourceDriverId,
+    retry: false,
   });
   const chosen = connection ?? preset.data ?? null;
-  const chosenDriver = driver ?? chosen?.defaultDriver ?? null;
+  const useSourceDriver = !connection && !!presetDriver.data;
+  const chosenDriver = driver ?? (useSourceDriver ? presetDriver.data : null) ?? chosen?.defaultDriver ?? null;
   const catalog = useQuery({
     queryKey: catalogKeys.target(chosen?.id ?? "", chosen?.adapterId ?? "", chosenDriver?.id ?? ""),
     queryFn: ({ signal }) => catalogApi.get(signal, chosen?.adapterId),
     enabled: !!chosen && !!chosenDriver,
     staleTime: 300_000,
   });
-  const selection = useTestSelection(catalog.data);
+  const sourceRunData = sourceRun.data;
+  const initialSelection = useMemo<InitialSelectionPreset | undefined>(() => {
+    if (!fromRunId || !sourceRunData) return undefined;
+    const accountingScenarios = sourceRunData.accounting?.scenarios?.map((item) => item.scenarioId);
+    const included = accountingScenarios?.length
+      ? accountingScenarios
+      : sourceRunData.selectionSnapshot?.includeScenarios;
+    const excluded = sourceRunData.selectionSnapshot?.userExcluded;
+    return {
+      key: `${sourceRunData.id}:${chosen?.adapterId ?? ""}`,
+      scenarios: included?.length ? included : undefined,
+      excluded: !included?.length && excluded?.length ? excluded : undefined,
+    };
+  }, [fromRunId, sourceRunData, chosen?.adapterId]);
+  const selection = useTestSelection(catalog.data, initialSelection);
   const selectedIds = useMemo(() => [...selection.selected], [selection.selected]);
   const selectionCount = selectedIds.length;
   const excludedIds = useMemo(
@@ -90,6 +125,11 @@ export default function NewRun() {
   const profile = excludedIds.length ? "CUSTOM" : "FULL";
   const runName = name ?? `${chosen?.name ?? ""} · ${runSelectionName({profile, selectedModules: []})} · ${formatDateTime(nameTime)}`;
   const nameValid = runName.trim().length > 0 && runName.trim().length <= 200;
+  const sourceBudgetMs = sourceRunData?.selectionSnapshot?.budgetMs;
+  const defaultBudget = sourceBudgetMs && sourceBudgetMs >= 60_000 && sourceBudgetMs <= 7_200_000
+    ? String(Math.round(sourceBudgetMs / 1000))
+    : "1800";
+  const budgetDraft = budgetOverride ?? defaultBudget;
   const trimmedBudget = budgetDraft.trim();
   const budgetSeconds = /^\d+$/.test(trimmedBudget) ? Number(trimmedBudget) : Number.NaN;
   const budgetValid = Number.isInteger(budgetSeconds) && budgetSeconds >= 60 && budgetSeconds <= 7200;
@@ -149,17 +189,20 @@ export default function NewRun() {
   );
   if (
     connections.isPending ||
-    (presetId && preset.isPending)
+    (presetId && preset.isPending) ||
+    (fromRunId && sourceRun.isPending) ||
+    (fromRunId && effectiveConnectionId && preset.isPending)
   )
     return <PendingPage title={t("ui.newTestRun")} />;
-  if (!connections.data || (presetId && preset.isError && !preset.data))
+  if (!connections.data || (presetId && preset.isError && !preset.data) || (fromRunId && sourceRun.isError && !sourceRun.data))
     return (
       <PendingPage title={t("ui.newTestRun")}
-        error={connections.error ?? preset.error}
+        error={connections.error ?? preset.error ?? sourceRun.error}
         retry={() => {
           void catalog.refetch();
           void connections.refetch();
-          if (presetId) void preset.refetch();
+          if (effectiveConnectionId) void preset.refetch();
+          if (fromRunId) void sourceRun.refetch();
         }}
       />
     );
@@ -179,6 +222,17 @@ export default function NewRun() {
         title={t("ui.newTestRun")}
         description={t("ui.chooseAConnectionAndDriverSelectTests")}
       />
+      {fromRunId && sourceRunData ? (
+        <div role="status" className="mb-4 rounded-xl border border-primary/25 bg-accent/50 px-4 py-3 text-sm">
+          <p>{t("run.rerunBanner", { name: runTitle(sourceRunData) })}</p>
+          {!presetId && effectiveConnectionId && preset.isError && !connection ? (
+            <p className="mt-1 text-xs text-warning">{t("run.rerunMissingConnection")}</p>
+          ) : null}
+          {sourceDriverId && presetDriver.isError && !driver ? (
+            <p className="mt-1 text-xs text-warning">{t("run.rerunMissingDriver")}</p>
+          ) : null}
+        </div>
+      ) : null}
       <div className="wizard-steps" role="group" aria-label={t("wizard.steps")}>
         {[t("ui.connection"), t("ui.driver"), t("ui.testSelection"), t("ui.reviewConfirm")].map(
           (label, index) => (
@@ -250,7 +304,7 @@ export default function NewRun() {
               <Input type="number" min={60} max={7200} step={1} value={budgetDraft}
                 aria-invalid={!budgetValid}
                 className="w-28"
-                onChange={event => setBudgetDraft(event.target.value)} />
+                onChange={event => setBudgetOverride(event.target.value)} />
             </label>
             {!budgetValid ? <p role="alert" className="mt-2 text-xs text-destructive">{t("selection.budgetInvalid")}</p> : null}
             <p className="mt-2 text-xs text-muted-foreground">{t("selection.budgetHint")}</p>

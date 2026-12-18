@@ -8,11 +8,20 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   CheckCircle2,
+  Copy,
+  Download,
   GitCompareArrows,
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
+import { toast } from "sonner";
 import { runsApi, runsKeys } from "@/api/runs";
+import { copyText } from "@/lib/clipboard";
+import {
+  buildComparisonMarkdown,
+  comparisonFilename,
+  downloadTextFile,
+} from "./run-compare-export";
 import type {
   ResultStatus,
   Run,
@@ -317,7 +326,62 @@ export default function RunCompare() {
         <span aria-hidden="true">/</span>
         <span>{t("compare.title")}</span>
       </nav>
-      <PageHeader title={t("compare.title")} description={t("compare.description")} />
+      <PageHeader
+        title={t("compare.title")}
+        description={t("compare.description")}
+        action={
+          comparison ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  copyText(
+                    buildComparisonMarkdown(comparison),
+                    t("compare.markdownReport"),
+                  )
+                }
+              >
+                <Copy aria-hidden="true" />
+                {t("compare.copyMarkdown")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  downloadTextFile(
+                    comparisonFilename(comparison, "md"),
+                    buildComparisonMarkdown(comparison),
+                    "text/markdown;charset=utf-8",
+                  );
+                  toast.success(t("compare.exported"));
+                }}
+              >
+                <Download aria-hidden="true" />
+                {t("compare.exportMarkdown")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  downloadTextFile(
+                    comparisonFilename(comparison, "json"),
+                    JSON.stringify(comparison, null, 2),
+                    "application/json;charset=utf-8",
+                  );
+                  toast.success(t("compare.exported"));
+                }}
+              >
+                <Download aria-hidden="true" />
+                {t("compare.exportJson")}
+              </Button>
+            </div>
+          ) : null
+        }
+      />
 
       <Card as="section" className="panel mb-5">
         <div className="run-compare-picker">

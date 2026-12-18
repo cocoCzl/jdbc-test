@@ -7,10 +7,10 @@ import { JdbcUrl } from "@/components/jdbc-url";
 import { moduleName, profileName, runTitle } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Ban, CircleDashed, Clock, GitCompareArrows, LoaderCircle, Play, Plus, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Ban, CircleDashed, Clock, GitCompareArrows, LoaderCircle, Play, Plus, RotateCcw, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/api/client";
 import { runsApi, runsKeys } from "@/api/runs";
@@ -31,6 +31,7 @@ import Report from "./report";
 export default function RunDetail() {
   useTranslation();
   const id = useParams().id!;
+  const navigate = useNavigate();
   const client = useQueryClient();
   const [tab, setTab] = useState("overview");
   const [resultsState, setResultsState] = useState<ResultsFilterState>({
@@ -41,6 +42,7 @@ export default function RunDetail() {
     q: "",
   });
   const [cancelling, setCancelling] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const liveRef = useRef<RunEventsState>("connecting");
   const query = useQuery({
     queryKey: runsKeys.detail(id),
@@ -69,6 +71,19 @@ export default function RunDetail() {
         void query.refetch();
         toast.info(errorMessage(error));
       } else toast.error(errorMessage(error));
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => runsApi.delete(id),
+    onSuccess: () => {
+      setDeleting(false);
+      toast.success(t("run.runDeleted"));
+      void client.invalidateQueries({ queryKey: runsKeys.all });
+      navigate("/runs");
+    },
+    onError: (error) => {
+      setDeleting(false);
+      toast.error(errorMessage(error));
     },
   });
   if (query.isPending) return <PendingPage title={t("ui.runDetail")} />;
@@ -101,6 +116,12 @@ export default function RunDetail() {
               <Button variant="destructive" onClick={() => setCancelling(true)}>
                 {t("ui.cancelRun")}</Button>
             ) : <>
+              <Button asChild variant="outline">
+                <Link to={`/runs/new?fromRun=${encodeURIComponent(run.id)}`}>
+                  <RotateCcw aria-hidden="true" />
+                  {t("run.rerun")}
+                </Link>
+              </Button>
               <Button asChild variant="outline">
                 <Link to={`/runs/compare?baseline=${encodeURIComponent(run.id)}`}>
                   <GitCompareArrows aria-hidden="true" />
@@ -207,6 +228,14 @@ export default function RunDetail() {
           </Card>
           <details className="run-statistics-note"><summary>{t("ui.aboutTheseStatistics")}</summary><p>{t("run.completedNote")}</p></details>
           <RunTechnical run={run} />
+          {terminal ? (
+            <div className="mt-4">
+              <Button variant="destructive" onClick={() => setDeleting(true)}>
+                <Trash2 aria-hidden="true" />
+                {t("run.deleteRun")}
+              </Button>
+            </div>
+          ) : null}
         </TabsContent>
         <TabsContent value="cases">
           <Results id={id} modules={run.selectedModules} state={resultsState} onStateChange={setResultsState} />
@@ -223,6 +252,15 @@ export default function RunDetail() {
         label={t("ui.cancelRun")}
         pending={cancel.isPending}
         onConfirm={() => cancel.mutate()}
+      />
+      <ConfirmDialog
+        open={deleting}
+        onOpenChange={setDeleting}
+        title={t("run.deleteRunQuestion")}
+        description={t("run.deleteRunDescription")}
+        label={t("run.deleteRun")}
+        pending={remove.isPending}
+        onConfirm={() => remove.mutate()}
       />
     </div>
   );

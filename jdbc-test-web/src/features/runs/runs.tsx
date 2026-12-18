@@ -3,14 +3,17 @@ import { Select } from "@/components/ui/select";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { GitCompareArrows, Plus } from "lucide-react";
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import { runsApi, runsKeys } from "@/api/runs";
-import type { RunStatusGroup } from "@/types/api";
+import { errorMessage } from "@/api/client";
+import type { Run, RunStatusGroup } from "@/types/api";
 import { isTerminal, runStatusGroupOrder, runStatusGroups } from "@/lib/status";
 import { plural } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { DataTable, Pagination } from "@/components/data-table";
 import { SearchInput } from "@/components/search-input";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -26,6 +29,8 @@ export default function Runs() {
   const [statusGroup, setStatusGroup] = useState<RunStatusGroup | "">("");
   const [sort, setSort] = useState("createdAt,desc");
   const [search, setSearch] = useState("");
+  const [deleting, setDeleting] = useState<Run | null>(null);
+  const client = useQueryClient();
   const debouncedSearch = useDebouncedValue(search.trim());
   const params = {
     page,
@@ -43,6 +48,23 @@ export default function Runs() {
         ? 10_000
         : false,
   });
+  const remove = useMutation({
+    mutationFn: (id: string) => runsApi.delete(id),
+    onSuccess: () => {
+      setDeleting(null);
+      toast.success(t("run.runDeleted"));
+      void client.invalidateQueries({ queryKey: runsKeys.all });
+    },
+    onError: (error) => {
+      setDeleting(null);
+      toast.error(errorMessage(error));
+    },
+  });
+  const deletingId = remove.isPending ? remove.variables ?? null : null;
+  const columns = useMemo(
+    () => getRunColumns({ onDelete: setDeleting, deletingId }),
+    [deletingId],
+  );
   return (
     <Card as="section" className="panel run-history-panel overflow-hidden p-0" aria-busy={query.isFetching}>
       <div className="run-history-panel-header">
@@ -111,7 +133,7 @@ export default function Runs() {
         <>
           <DataTable
             rows={query.data.items}
-            columns={getRunColumns()}
+            columns={columns}
             className="run-table run-table--history"
             empty={
               <EmptyState
@@ -138,6 +160,19 @@ export default function Runs() {
           {query.data.totalElements > 0 ? <Pagination {...query.data} onPage={setPage} /> : null}
         </>
       )}
+      <ConfirmDialog
+        open={!!deleting}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        title={t("run.deleteRunQuestion")}
+        description={t("run.deleteRunDescription")}
+        label={t("run.deleteRun")}
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id);
+        }}
+      />
     </Card>
   );
 }

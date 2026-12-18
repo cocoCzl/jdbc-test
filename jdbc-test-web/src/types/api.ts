@@ -207,7 +207,15 @@ export interface Run {
   sqlDialect?: string | null;
   sqlPackage?: { manifest: string; fingerprint: string } | null;
   adapterSnapshot?: Adapter | null;
-  selectionSnapshot?: { catalogVersion?: string; catalogCount?: number; userExcluded?: string[]; budgetMs?: number; caseTimeoutMs?: number };
+  selectionSnapshot?: {
+    catalogVersion?: string;
+    catalogCount?: number;
+    includeScenarios?: string[];
+    excludeScenarios?: string[];
+    userExcluded?: string[];
+    budgetMs?: number;
+    caseTimeoutMs?: number;
+  };
   contractSummary?: Record<string, number> | null;
   cleanupEvidence?: CleanupEvidence;
   accounting?: ExecutionAccounting | null;
@@ -217,6 +225,7 @@ export interface Run {
   status: RunStatus;
   profile: string;
   connection: {
+    id?: string | null;
     name: string;
     databaseType: string;
     adapterId: string;

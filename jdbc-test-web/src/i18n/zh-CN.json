@@ -914,5 +914,20 @@
   "compare.noMatchingItemsHint": "请尝试切换变化类型、模块或搜索关键词。",
   "compare.detailTitle": "用例对比详情",
   "compare.message": "错误与诊断信息",
-  "compare.noMessage": "未记录错误信息"
+  "compare.noMessage": "未记录错误信息",
+  "compare.exportMarkdown": "导出 Markdown",
+  "compare.exportJson": "导出 JSON",
+  "compare.copyMarkdown": "复制 Markdown",
+  "compare.markdownReport": "Markdown 对比报告",
+  "compare.exported": "对比报告已导出",
+  "run.rerun": "复用配置重跑",
+  "run.rerunBanner": "已从「{{name}}」预填配置，可直接确认启动，或在后续步骤中切换驱动、调整用例范围与凭据。",
+  "run.rerunMissingConnection": "原任务使用的连接已不存在，请在下方重新选择连接。",
+  "run.rerunMissingDriver": "原任务使用的驱动已不存在，请在下一步重新选择已校验的驱动。",
+  "run.deleteRun": "删除运行记录",
+  "run.deleteRunQuestion": "确认删除此运行记录？",
+  "run.deleteRunDescription": "此操作将永久删除该运行记录、用例结果及磁盘上的报告文件，无法恢复。",
+  "run.runDeleted": "运行记录已删除",
+  "run.activeCannotDelete": "请先取消运行后再删除",
+  "errors.RUN_STILL_ACTIVE": "进行中的运行无法删除，请先取消该运行。"
 }

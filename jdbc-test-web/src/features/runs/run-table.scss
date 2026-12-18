@@ -105,7 +105,8 @@
   th:nth-child(6) { width: var(--run-results-width); }
   th:nth-child(7) { width: 92px; }
   th:nth-child(8) { width: 144px; }
-  :is(th, td):nth-child(9) { width: 68px; padding-inline: 12px; text-align: center; }
+  :is(th, td):nth-child(9) { width: 112px; padding-inline: 10px; text-align: center; }
+  .run-row-actions { display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
   :is(th, td):nth-child(5), :is(th, td):nth-child(7), :is(th, td):nth-child(8) { text-align: right; }
   td:nth-child(2) .status-badge { white-space: normal; }
   td:nth-child(6) { padding-right: 20px; }

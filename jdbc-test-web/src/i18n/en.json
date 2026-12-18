@@ -919,5 +919,20 @@
   "compare.noMatchingItemsHint": "Try another change filter, module, or keyword.",
   "compare.detailTitle": "Case comparison detail",
   "compare.message": "Recorded message",
-  "compare.noMessage": "No error message recorded"
+  "compare.noMessage": "No error message recorded",
+  "compare.exportMarkdown": "Export Markdown",
+  "compare.exportJson": "Export JSON",
+  "compare.copyMarkdown": "Copy Markdown",
+  "compare.markdownReport": "Markdown comparison report",
+  "compare.exported": "Comparison exported",
+  "run.rerun": "Re-run with same config",
+  "run.rerunBanner": "Configuration prefilled from \"{{name}}\". Review or change the driver, selection, or credentials before starting.",
+  "run.rerunMissingConnection": "The original connection is no longer available; choose a connection below.",
+  "run.rerunMissingDriver": "The original driver is no longer available; choose a validated driver in step 2.",
+  "run.deleteRun": "Delete run record",
+  "run.deleteRunQuestion": "Delete this run record?",
+  "run.deleteRunDescription": "This permanently removes the run, its recorded case results, and any report artifacts on disk. This cannot be undone.",
+  "run.runDeleted": "Run record deleted",
+  "run.activeCannotDelete": "Cancel the run before deleting",
+  "errors.RUN_STILL_ACTIVE": "Active runs cannot be deleted. Cancel the run first."
 }

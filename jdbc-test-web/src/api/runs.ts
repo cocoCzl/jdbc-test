@@ -23,6 +23,8 @@ export const runsApi = {
     request<Run>("/runs", { method: "POST", body: JSON.stringify(input) }),
   cancel: (id: string) =>
     request<void>(`/runs/${id}/cancel`, { method: "POST" }),
+  delete: (id: string) =>
+    request<void>(`/runs/${id}`, { method: "DELETE" }),
   results: (id: string, params: ResultParams, signal?: AbortSignal) =>
     request<Page<CaseResult>>(`/runs/${id}/results${queryString(params)}`, {
       signal,

@@ -5,6 +5,7 @@ import { finishedRun, page } from "@/test/fixtures";
 import { json, mockApi, renderPage } from "@/test/harness";
 import { chooseOption } from "@/test/select";
 import type { CaseResult, Run, RunComparison } from "@/types/api";
+import { buildComparisonMarkdown } from "./run-compare-export";
 
 const baselineRun: Run = {
   ...finishedRun,
@@ -186,5 +187,88 @@ describe("Run comparison, search, and failure copy actions", () => {
     expect(writeText).toHaveBeenCalledWith(failedCase.stackTrace);
     await user.click(within(dialog).getByRole("button", { name: "Copy Raw evidence" }));
     expect(writeText).toHaveBeenCalledWith(JSON.stringify(failedCase.executionEvidence, null, 2));
+  });
+
+  it("generates Markdown comparison export and copies it from /runs/compare", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const markdown = buildComparisonMarkdown(comparisonFixture);
+    expect(markdown).toContain("# JDBC Compatibility Run Comparison");
+    expect(markdown).toContain("## New Failures (1)");
+    expect(markdown).toContain("`statement.regression`");
+    expect(markdown).toContain("## Fixed (1)");
+
+    mockApi((url) => {
+      if (url.pathname === "/api/runs") return json(page([baselineRun, candidateRun]));
+      if (url.pathname === "/api/runs/compare") return json(comparisonFixture);
+      return undefined;
+    });
+    renderPage("/runs/compare?baseline=run-base&candidate=run-cand");
+    await user.click(await screen.findByRole("button", { name: "Copy Markdown" }));
+    expect(writeText).toHaveBeenCalledWith(markdown);
+  });
+
+  it("deletes a finished run from run detail and navigates back to /runs", async () => {
+    const user = userEvent.setup();
+    const api = mockApi((url, options) => {
+      if (url.pathname === "/api/runs/run-1" && options.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    });
+    const { router } = renderPage("/runs/run-1");
+    await user.click(await screen.findByRole("button", { name: "Delete run record" }));
+    const confirmDialog = await screen.findByRole("alertdialog");
+    await user.click(within(confirmDialog).getByRole("button", { name: "Delete run record" }));
+    await waitFor(() => {
+      expect(
+        api.mock.calls.some(
+          ([u, opts]) => String(u).endsWith("/api/runs/run-1") && opts?.method === "DELETE",
+        ),
+      ).toBe(true);
+      expect(router.state.location.pathname).toBe("/runs");
+    });
+  });
+
+  it("prefills connection, driver, selection, and budget when re-running from a historical run", async () => {
+    const user = userEvent.setup();
+    const sourceRun: Run = {
+      ...finishedRun,
+      id: "run-source",
+      name: "Original PG Run",
+      connection: { ...finishedRun.connection, id: "connection-1" },
+      selectionSnapshot: {
+        ...finishedRun.selectionSnapshot,
+        budgetMs: 900_000,
+      },
+      accounting: {
+        ...finishedRun.accounting!,
+        scenarios: [
+          {
+            scenarioId: "statement.case_0",
+            moduleId: "statement",
+            state: "PASSED",
+            startedAt: "2026-04-12T00:00:00Z",
+            finishedAt: "2026-04-12T00:00:01Z",
+          },
+        ],
+      },
+    };
+    mockApi((url) => {
+      if (url.pathname === "/api/runs/run-source") return json(sourceRun);
+      return undefined;
+    });
+    renderPage("/runs/new?fromRun=run-source");
+    expect(await screen.findByText(/Original PG Run/)).toBeVisible();
+    // Connection is already preselected, so Step 0 continue is immediately enabled.
+    await user.click(screen.getByRole("button", { name: "Next: Choose driver" }));
+    // Driver & saved password are ready, advance to Step 2.
+    await user.click(await screen.findByRole("button", { name: "Next: Select tests" }));
+    expect(await screen.findByText("1 scenario selected")).toBeVisible();
+    expect(screen.getByRole("spinbutton")).toHaveValue(900);
   });
 });
