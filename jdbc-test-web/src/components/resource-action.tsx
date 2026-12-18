@@ -17,17 +17,22 @@ export function ResourceAction({ label, icon: Icon, href, onClick, disabled, pen
 }) {
   const unavailable = disabled || pending;
   const description = unavailable && reason ? `${label} · ${reason}` : label;
-  const content = pending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Icon aria-hidden="true" />;
+  const content = pending ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Icon aria-hidden="true" />;
+  const asLink = !!href && !unavailable;
   return <Tooltip label={description}>
     <span className="resource-action-trigger" tabIndex={unavailable ? 0 : undefined}
       role={unavailable ? "group" : undefined} aria-label={unavailable ? description : undefined}
       onClick={event => event.stopPropagation()}>
-      <Button type="button" size="icon" variant="ghost" className="resource-action"
+      {asLink ? <Button size="icon" variant="ghost" className="resource-action"
+        data-danger={danger || undefined} aria-label={label} asChild
+        onClick={event => { event.stopPropagation(); onClick?.(); }}>
+        <Link to={href}>{content}</Link>
+      </Button> : <Button type="button" size="icon" variant="ghost" className="resource-action"
         data-danger={danger || undefined} aria-label={label} aria-busy={pending || undefined}
-        disabled={unavailable} asChild={!!href && !unavailable}
+        disabled={unavailable}
         onClick={event => { event.stopPropagation(); if (!unavailable) onClick?.(); }}>
-        {href && !unavailable ? <Link to={href}>{content}</Link> : content}
-      </Button>
+        {content}
+      </Button>}
     </span>
   </Tooltip>;
 }

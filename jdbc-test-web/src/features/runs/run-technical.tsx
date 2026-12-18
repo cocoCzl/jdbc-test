@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Run } from "@/types/api";
 import { CopyButton } from "@/components/common";
@@ -15,8 +15,24 @@ function DiagnosticRows({ rows }: { rows: [string, ReactNode][] }) {
 export function RunTechnical({ run }: { run: Run }) {
   const { t } = useTranslation();
   const [rawOpen, setRawOpen] = useState(false);
-  const originalConfig = { adapterSnapshot: run.adapterSnapshot, sqlPackage: run.sqlPackage,
-    selectionSnapshot: run.selectionSnapshot, executionScope: run.executionScope, sqlDialect: run.sqlDialect };
+  const rawConfigJson = useMemo(
+    () => rawOpen ? JSON.stringify({
+      adapterSnapshot: run.adapterSnapshot,
+      sqlPackage: run.sqlPackage,
+      selectionSnapshot: run.selectionSnapshot,
+      executionScope: run.executionScope,
+      sqlDialect: run.sqlDialect,
+    }, null, 2) : "",
+    [rawOpen, run.adapterSnapshot, run.sqlPackage, run.selectionSnapshot, run.executionScope, run.sqlDialect],
+  );
+  const issuesJson = useMemo(
+    () => run.executionIssues?.length ? JSON.stringify(run.executionIssues, null, 2) : "",
+    [run.executionIssues],
+  );
+  const finalEventJson = useMemo(
+    () => run.workerFinalEvent ? JSON.stringify(run.workerFinalEvent, null, 2) : "",
+    [run.workerFinalEvent],
+  );
   return <details className="run-technical">
     <summary>{t("ui.driverCheckDetails")}</summary>
     <div className="run-technical-groups">
@@ -31,9 +47,9 @@ export function RunTechnical({ run }: { run: Run }) {
           [t("record.reportValidation"), run.workerReportValidated === undefined ? t("record.notRecorded") : t(run.workerReportValidated ? "record.validated" : "record.notValidated")],
         ]} />
         {run.historicalOutcome || legacyCaseFailureReport(run) ? <p className="mt-3 text-xs text-muted-foreground">{t("record.legacyExplanation")} {t("record.legacyExitEvidence")}</p> : null}
-        {run.executionIssues?.length ? <details className="mt-3"><summary>{t("ui.executionIssues")}</summary><pre className="run-evidence mt-2">{JSON.stringify(run.executionIssues, null, 2)}</pre></details>
+        {issuesJson ? <details className="mt-3"><summary className="cursor-pointer">{t("ui.executionIssues")}</summary><pre className="run-evidence mt-2">{issuesJson}</pre></details>
           : <p className="mt-3 text-xs text-muted-foreground">{t("record.noIssues")}</p>}
-        {run.workerFinalEvent ? <details className="mt-3"><summary>{t("record.finalEvent")}</summary><pre className="run-evidence mt-2">{JSON.stringify(run.workerFinalEvent, null, 2)}</pre></details> : null}
+        {finalEventJson ? <details className="mt-3"><summary className="cursor-pointer">{t("record.finalEvent")}</summary><pre className="run-evidence mt-2">{finalEventJson}</pre></details> : null}
       </section>
       <section>
         <h3>{t("record.configuration")}</h3>
@@ -48,8 +64,12 @@ export function RunTechnical({ run }: { run: Run }) {
       </section>
     </div>
     <Dialog open={rawOpen} onOpenChange={setRawOpen} title={t("record.rawConfiguration")} description={t("ui.savedWhenTheRunWasCreatedLater")}>
-      <pre className="run-evidence">{JSON.stringify(originalConfig, null, 2)}</pre>
-      <CopyButton value={JSON.stringify(originalConfig, null, 2)} label={t("record.rawConfiguration")} />
+      {rawOpen ? <>
+        <pre className="run-evidence">{rawConfigJson}</pre>
+        <div className="mt-3 flex justify-end">
+          <CopyButton value={rawConfigJson} label={t("record.rawConfiguration")} />
+        </div>
+      </> : null}
     </Dialog>
   </details>;
 }

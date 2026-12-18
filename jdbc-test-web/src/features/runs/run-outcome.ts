@@ -28,10 +28,10 @@ export function legacyCaseFailureReport(run: Run) {
 export function outcomePresentation(run: Run) {
   return completedWithFailures(run)
     ? { label: i18n.t("record.withFailures"), tone: "warning" as const }
-    : run.executionOutcome ? runStatusGroups[run.executionOutcome] : getRunPresentation(run.status);
+    : (run.executionOutcome ? runStatusGroups[run.executionOutcome] : undefined) ?? getRunPresentation(run.status);
 }
 export function lifecycleLabel(run: Run) {
-  return isTerminal(run.status) ? i18n.t("record.ended") : runPresentation[run.status].label;
+  return isTerminal(run.status) ? i18n.t("record.ended") : (runPresentation[run.status]?.label ?? run.status);
 }
 export function failureExplanation(run: Run) {
   if (completedWithFailures(run)) return i18n.t("record.testFailureExplanation");

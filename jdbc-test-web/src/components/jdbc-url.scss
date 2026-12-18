@@ -1,0 +1,9 @@
+.jdbc-url-compact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  .jdbc-button { width: 36px; height: 36px; min-height: 36px; padding: 0; color: var(--primary); }
+  .jdbc-button:hover { color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, var(--card)); }
+}

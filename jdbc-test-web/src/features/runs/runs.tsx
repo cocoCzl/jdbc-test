@@ -1,4 +1,3 @@
-import "./run-detail.scss";
 import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { t } from "i18next";

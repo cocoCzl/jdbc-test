@@ -44,6 +44,7 @@ export default function DriverForm() {
   });
   const [dataSources, setDataSources] = useState<DataSourceProviders>({});
   const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | Error | null>(null);
   const [uploadedId, setUploadedId] = useState<string>();
   const [candidates, setCandidates] = useState<string[]>([]);
@@ -82,6 +83,22 @@ export default function DriverForm() {
         );
     },
   });
+  const locked = upload.isPending || !!uploadedId;
+  const addFiles = (incoming: File[]) => {
+    if (!incoming.length) return;
+    setError(null);
+    setCandidates([]);
+    setFiles((previous) => {
+      const seen = new Set(previous.map((f) => `${f.name}\0${f.size}\0${f.lastModified}`));
+      const unique = incoming.filter((f) => {
+        const key = `${f.name}\0${f.size}\0${f.lastModified}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return unique.length ? [...previous, ...unique] : previous;
+    });
+  };
   const change = (key: keyof typeof form, value: string) => {
     if (key === "vendor" || key === "driverClass" || key === "urlPrefix")
       editedFields.current.add(key);
@@ -123,31 +140,36 @@ export default function DriverForm() {
               aria-label={t("ui.jarFiles")}
               className="sr-only"
               onChange={(event) => {
-                const selectedFiles = Array.from(event.target.files ?? []);
-                setFiles((previous) => [...previous, ...selectedFiles]);
+                addFiles(Array.from(event.target.files ?? []));
                 event.target.value = "";
               }}
             />
             <div
               role="group"
               aria-label={t("ui.driverArtifacts")}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                if (!locked) setDragging(true);
+              }}
               onDragOver={(event) => event.preventDefault()}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+              }}
               onDrop={(event) => {
                 event.preventDefault();
-                if (!upload.isPending)
-                  setFiles((previous) => [
-                    ...previous,
-                    ...Array.from(event.dataTransfer.files),
-                  ]);
+                setDragging(false);
+                if (!locked) addFiles(Array.from(event.dataTransfer.files));
               }}
-              className="flex flex-col items-start gap-3 rounded-xl border-2 border-dashed border-input bg-background p-4 sm:flex-row sm:items-center"
+              className={`flex flex-col items-start gap-3 rounded-xl border-2 border-dashed p-4 transition-colors sm:flex-row sm:items-center ${
+                dragging ? "border-primary bg-accent/40" : "border-input bg-background"
+              }`}
             >
               <UploadCloud className="size-6 shrink-0 text-primary" aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">{t("driverUpload.fileHint")}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{t("driverUpload.dropHint")}</p>
               </div>
-              <Button type="button" variant="outline" disabled={upload.isPending}
+              <Button type="button" variant="outline" disabled={locked}
                 className="shrink-0" onClick={() => uploadInput.current?.click()}>
                 {t("driverUpload.chooseFiles")}
               </Button>
@@ -157,13 +179,13 @@ export default function DriverForm() {
               <summary className="cursor-pointer">{t("driverUpload.dependencyHelp")}</summary>
               <p className="mt-2 leading-relaxed">{t("ui.driverCompanionHint")}</p>
             </details>
-            <ul className={files.length ? "mt-3 divide-y divide-border" : undefined}>
+            {files.length ? <ul className="mt-3 divide-y divide-border">
               {files.map((file, index) => (
                 <li
-                  key={`${file.name}-${index}`}
+                  key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
                   className="flex items-center gap-3 py-3"
                 >
-                  <FileArchive className="size-5 text-muted-foreground" />
+                  <FileArchive className="size-5 text-muted-foreground" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm">{file.name}</p>
                     <p className="text-xs text-muted-foreground">
@@ -174,19 +196,21 @@ export default function DriverForm() {
                     type="button"
                     size="icon"
                     variant="ghost"
-                    disabled={upload.isPending}
+                    disabled={locked}
                     aria-label={t("common.removeName", {name: file.name})}
-                    onClick={() =>
+                    onClick={() => {
+                      setError(null);
+                      setCandidates([]);
                       setFiles((previous) =>
                         previous.filter((_, position) => position !== index),
-                      )
-                    }
+                      );
+                    }}
                   >
-                    <X />
+                    <X aria-hidden="true" />
                   </Button>
                 </li>
               ))}
-            </ul>
+            </ul> : null}
           </Card>
           <Card as="section" className="panel">
             <h2 className="mb-4 text-lg font-semibold">{t("ui.packageIdentity")}</h2>
@@ -278,7 +302,7 @@ export default function DriverForm() {
                   {t("ui.classesReturnedByTheServer")}</label>
                 <Select
                   id="candidate-class"
-                  className=" mt-2"
+                  className="mt-2"
                   value={form.driverClass}
                   onValueChange={(value) =>
                     change("driverClass", value)

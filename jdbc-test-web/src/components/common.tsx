@@ -5,7 +5,7 @@ import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Inbox, TriangleAlert } from "lucide-react";
 import { cloneElement, isValidElement, type ReactNode } from "react";
-import { toast } from "sonner";
+import { copyText } from "@/lib/clipboard";
 import { Tooltip } from "./ui/tooltip";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -51,7 +51,7 @@ export function ErrorState({
   useTranslation();
   return (
     <Card role="alert" className="panel flex items-start gap-3">
-      <TriangleAlert className="mt-1 size-5 shrink-0 text-destructive" />
+      <TriangleAlert className="mt-1 size-5 shrink-0 text-destructive" aria-hidden="true" />
       <div className="min-w-0 break-words">
         <h2 className="font-semibold">{t("ui.unableToLoadThisResource")}</h2>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -79,7 +79,7 @@ export function EmptyState({
   return (
     <div className={compact ? "jdbc-empty jdbc-empty-compact" : "jdbc-empty flex min-h-52 flex-col items-center justify-center p-8 text-center"}>
       <div className={compact ? "rounded-xl bg-accent p-2" : "mb-4 rounded-2xl bg-accent p-4"}>
-        <Inbox className={compact ? "size-4 text-primary" : "size-7 text-primary"} />
+        <Inbox className={compact ? "size-4 text-primary" : "size-7 text-primary"} aria-hidden="true" />
       </div>
       <div className="min-w-0">
         <h2 className={compact ? "text-sm font-semibold" : "text-lg font-semibold"}>{title}</h2>
@@ -118,6 +118,10 @@ export function Field({
   error?: string;
   children?: ReactNode;
 }) {
+  const errorId = error ? `${id}-error` : undefined;
+  const hintId = hint ? `${id}-hint` : undefined;
+  const describedBy = (existing?: unknown) =>
+    [typeof existing === "string" ? existing : undefined, errorId, hintId].filter(Boolean).join(" ") || undefined;
   return (
     <div className="field">
       <div><label htmlFor={id} className="text-sm font-medium">{label}</label>
@@ -125,13 +129,13 @@ export function Field({
       </div>
       {children ? isValidElement<Record<string, unknown>>(children) ? cloneElement(children, {
         ...(props.required ? { "aria-required": true } : {}),
-        ...(error ? { "aria-invalid": true,
-          "aria-describedby": [children.props["aria-describedby"], `${id}-error`].filter(Boolean).join(" ") } : {}),
+        ...(error ? { "aria-invalid": true } : {}),
+        ...(errorId || hintId ? { "aria-describedby": describedBy(children.props["aria-describedby"]) } : {}),
       }) : children : <Input id={id} aria-required={props.required || undefined}
-        aria-invalid={!!error || undefined} aria-describedby={error ? `${id}-error` : undefined} {...props} />}
-      {error ? <p id={`${id}-error`} role="alert" className="text-xs text-destructive">{error}</p> : null}
+        aria-invalid={!!error || undefined} aria-describedby={describedBy()} {...props} />}
+      {error ? <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p> : null}
       {hint ? (
-        <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
+        <p id={hintId} className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
       ) : null}
     </div>
   );
@@ -155,18 +159,9 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
       variant="ghost"
       size="icon-sm"
       aria-label={t("common.copy", { label })}
-      onClick={() => {
-        if (!navigator.clipboard?.writeText) {
-          toast.error(t("ui.clipboardUnavailable"));
-          return;
-        }
-        void navigator.clipboard.writeText(value).then(
-          () => toast.success(t("common.copied", { label })),
-          () => toast.error(t("ui.clipboardUnavailable")),
-        );
-      }}
+      onClick={() => copyText(value, label)}
     >
-      <Copy />
+      <Copy aria-hidden="true" />
     </Button></Tooltip>
   );
 }
@@ -212,7 +207,7 @@ export function ProbeResult({
       className="rounded-2xl border border-success/20 bg-success/5 p-5"
     >
       <h3 className="flex items-center gap-2 font-semibold text-success">
-        <Check className="size-4" />
+        <Check className="size-4" aria-hidden="true" />
         {t("ui.connected")}</h3>
       <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
         <div>

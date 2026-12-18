@@ -1,4 +1,9 @@
-.resource-action-trigger { display: inline-flex; flex: 0 0 44px; border-radius: var(--control-radius); }
+.resource-action-trigger {
+  display: inline-flex;
+  flex: 0 0 44px;
+  border-radius: var(--control-radius);
+  &:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+}
 .resource-action.jdbc-button {
   width: 44px;
   height: 44px;

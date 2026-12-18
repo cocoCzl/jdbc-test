@@ -23,18 +23,18 @@ export function Select({ value, onValueChange, children, className, required, na
   const options = optionsFrom(children);
   return <Primitive.Root value={value || (required ? "" : EMPTY)} onValueChange={next => onValueChange(next === EMPTY ? "" : next)} disabled={disabled} required={required} name={name}>
     <Primitive.Trigger aria-required={required || undefined} {...props} data-value={value} className={cn("jdbc-select", className)}>
-      <Primitive.Value placeholder={options.find(option => option.value === "")?.label} /><Primitive.Icon><ChevronDown className="size-4" /></Primitive.Icon>
+      <Primitive.Value placeholder={options.find(option => option.value === "")?.label} /><Primitive.Icon><ChevronDown className="size-4" aria-hidden="true" /></Primitive.Icon>
     </Primitive.Trigger>
     <Primitive.Portal>
       <Primitive.Content position="popper" sideOffset={8} collisionPadding={8} className="jdbc-menu jdbc-select-menu">
-        <Primitive.ScrollUpButton className="jdbc-menu-scroll"><ChevronUp className="size-4" /></Primitive.ScrollUpButton>
+        <Primitive.ScrollUpButton className="jdbc-menu-scroll"><ChevronUp className="size-4" aria-hidden="true" /></Primitive.ScrollUpButton>
         <Primitive.Viewport>
           {options.map(option => <Primitive.Item key={option.value} data-value={option.value} value={option.value || EMPTY} disabled={option.disabled} className="jdbc-menu-item">
             <Primitive.ItemText>{option.label}</Primitive.ItemText>
-            <Primitive.ItemIndicator><Check className="size-4" /></Primitive.ItemIndicator>
+            <Primitive.ItemIndicator><Check className="size-4" aria-hidden="true" /></Primitive.ItemIndicator>
           </Primitive.Item>)}
         </Primitive.Viewport>
-        <Primitive.ScrollDownButton className="jdbc-menu-scroll"><ChevronDown className="size-4" /></Primitive.ScrollDownButton>
+        <Primitive.ScrollDownButton className="jdbc-menu-scroll"><ChevronDown className="size-4" aria-hidden="true" /></Primitive.ScrollDownButton>
       </Primitive.Content>
     </Primitive.Portal>
   </Primitive.Root>;

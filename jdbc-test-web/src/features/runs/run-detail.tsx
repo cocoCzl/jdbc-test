@@ -74,6 +74,8 @@ export default function RunDetail() {
   if (query.isPending) return <PendingPage title={t("ui.runDetail")} />;
   if (!query.data) return <PendingPage title={t("ui.runDetail")} error={query.error} retry={() => void query.refetch()} />;
   const run = query.data;
+  const outcome = outcomePresentation(run);
+  const failureNote = failureExplanation(run);
   const progress = run.totalCases > 0 && run.completedCases != null
     ? Math.min(100, (run.completedCases / run.totalCases) * 100) : null;
   const terminal = isTerminal(run.status);
@@ -94,8 +96,8 @@ export default function RunDetail() {
         description=""
         action={
           <div className="run-header-actions flex flex-wrap items-center gap-3">
-            <StatusBadge {...outcomePresentation(run)} />
-            {!isTerminal(run.status) ? (
+            <StatusBadge {...outcome} />
+            {!terminal ? (
               <Button variant="destructive" onClick={() => setCancelling(true)}>
                 {t("ui.cancelRun")}</Button>
             ) : <Button asChild><Link to="/runs/new"><Plus />{t("ui.newRun")}</Link></Button>}
@@ -130,7 +132,7 @@ export default function RunDetail() {
           <span className="font-mono text-sm">{t("record.processed", { completed: formatNumber(run.completedCases), total: formatNumber(run.totalCases) })}</span>
         </div>
         <progress aria-label={t("ui.executionProgress")}
-          className={`run-progress h-2 w-full overflow-hidden rounded-full tone-${outcomePresentation(run).tone}`}
+          className={`run-progress h-2 w-full overflow-hidden rounded-full tone-${outcome.tone}`}
           max={run.totalCases || 1} value={run.completedCases ?? undefined} />
         <p className="mt-2 text-xs text-muted-foreground">
           {progress == null ? t("ui.progressUnavailable") : t("record.processedPercent", {percent: Math.round(progress)})}  {t("ui.durationInline")} {formatDuration(run.durationMs)}
@@ -147,8 +149,8 @@ export default function RunDetail() {
           <p><span className="text-muted-foreground">{t("ui.currentModule")} </span>{run.accounting?.running === 0 ? "—" : run.currentModule ? moduleName(run.currentModule) : t("ui.waitingForWorker")}</p>
           <p className="break-all"><span className="text-muted-foreground">{t("ui.currentCase")} </span>{run.accounting?.running === 0 ? t("record.noActiveCase") : run.currentTestCase ?? "—"}</p>
         </div> : null}
-        {failureExplanation(run) ? <div role="alert" className="mt-3 rounded-lg border p-3 text-sm">
-          <p>{failureExplanation(run)}</p>
+        {failureNote ? <div role="alert" className="mt-3 rounded-lg border p-3 text-sm">
+          <p>{failureNote}</p>
           {completedWithFailures(run) ? <Button variant="ghost" size="sm" className="mt-2 text-primary"
             onClick={() => {
               setResultsState((previous) => ({

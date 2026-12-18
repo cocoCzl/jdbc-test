@@ -14,6 +14,7 @@ export function createThemeStore() {
   let snapshot = { preference, resolved: resolve() };
   const listeners = new Set<() => void>();
   let listening = false;
+  let storageListening = false;
   function apply() {
     const root = document.documentElement;
     // CPA's pure-white variant is our light mode; its default warm-gray is not used.
@@ -29,20 +30,34 @@ export function createThemeStore() {
     apply();
     listeners.forEach(listener => listener());
   }
+  function onStorage(event: StorageEvent) {
+    if (event.key !== THEME_STORAGE_KEY && event.key !== null) return;
+    const saved = event.newValue;
+    preference = saved === "system" || saved === "light" || saved === "dark" ? saved : "system";
+    syncListener();
+    update();
+  }
   function syncListener() {
     const needed = listeners.size > 0 && preference === "system";
-    if (needed === listening || !media) return;
-    if (needed) media.addEventListener("change", update);
-    else media.removeEventListener("change", update);
-    listening = needed;
+    if (needed !== listening && media) {
+      if (needed) media.addEventListener("change", update);
+      else media.removeEventListener("change", update);
+      listening = needed;
+    }
+    const needStorage = listeners.size > 0;
+    if (needStorage !== storageListening) {
+      if (needStorage) window.addEventListener("storage", onStorage);
+      else window.removeEventListener("storage", onStorage);
+      storageListening = needStorage;
+    }
   }
   apply();
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) {
+      update();
       listeners.add(listener);
       syncListener();
-      update();
       return () => { listeners.delete(listener); syncListener(); };
     },
     setPreference(next: ThemePreference) {

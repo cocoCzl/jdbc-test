@@ -59,6 +59,7 @@ function MetadataForm({
       className="panel space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
+        setError(null);
         update.mutate();
       }}
     >
@@ -79,6 +80,7 @@ function MetadataForm({
                 urlPrefix: t("ui.jdbcURLPrefix"),
               }[key]
             }
+            maxLength={{ name: 200, vendor: 120, version: 80, driverClass: 300, urlPrefix: 200 }[key]}
             required={key !== "urlPrefix"}
             hint={key === "urlPrefix" ? t("driverPreset.urlPrefixHint") : undefined}
             placeholder={key === "urlPrefix" ? "jdbc:kingbase8:" : undefined}
@@ -114,6 +116,12 @@ export default function DriverDetail() {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [previousId, setPreviousId] = useState(id);
+  if (previousId !== id) {
+    setPreviousId(id);
+    setEditing(false);
+    setDeleting(false);
+  }
   const query = useQuery({
     queryKey: driversKeys.detail(id),
     queryFn: ({ signal }) => driversApi.get(id, signal),
@@ -150,7 +158,7 @@ export default function DriverDetail() {
         description={`${driver.vendor} · ${t("ui.registeredDriverVersion")}: ${driver.version}`}
         action={
           <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-            <Button variant="outline" onClick={() => setEditing(!editing)}>
+            <Button variant="outline" aria-expanded={editing} onClick={() => setEditing(!editing)}>
               {t("ui.editMetadata")}</Button>
             <Button
               disabled={validate.isPending}
@@ -167,7 +175,7 @@ export default function DriverDetail() {
           <DriverCheckResult driver={driver} result={validate.data} />
         ) : null}
         {editing ? (
-          <MetadataForm driver={driver} close={() => setEditing(false)} />
+          <MetadataForm key={driver.id} driver={driver} close={() => setEditing(false)} />
         ) : null}
         <Card as="section" className="panel min-w-0">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -232,14 +240,18 @@ export default function DriverDetail() {
             </summary>
             <dl className="mt-3 space-y-3 text-sm">
               {[
-                [t("ui.packageFingerprint"), driver.packageFingerprint],
-                ...driver.artifacts.map(artifact => [`${artifact.fileName} · SHA-256`, artifact.sha256]),
-              ].map(([label, value]) => (
-                <div key={label} className="min-w-0">
+                { key: "package", label: t("ui.packageFingerprint"), value: driver.packageFingerprint },
+                ...driver.artifacts.map(artifact => ({
+                  key: artifact.id,
+                  label: `${artifact.fileName} · SHA-256`,
+                  value: artifact.sha256,
+                })),
+              ].map(({ key, label, value }) => (
+                <div key={key} className="min-w-0">
                   <dt className="break-all text-muted-foreground">{label}</dt>
                   <dd className="mt-1 flex items-start gap-2">
                     <code className="min-w-0 break-all text-xs">{value ?? "—"}</code>
-                    {value ? <CopyButton value={value} label={label!} /> : null}
+                    {value ? <CopyButton value={value} label={label} /> : null}
                   </dd>
                 </div>
               ))}

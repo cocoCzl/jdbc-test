@@ -126,9 +126,13 @@ html[data-theme='dark'] { color-scheme: dark; }
   box-shadow: 0 1px 2px 0 rgb(0 0 0 / 8%);
 }
 .jdbc-select > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.jdbc-select:focus, .jdbc-select[data-state='open'] {
+.jdbc-select:focus-visible, .jdbc-select[data-state='open'] {
   border-color: var(--primary);
   box-shadow: 0 1px 2px 0 rgb(0 0 0 / 8%), 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.jdbc-select[aria-invalid='true']:focus-visible, .jdbc-select[aria-invalid='true'][data-state='open'] {
+  border-color: var(--danger);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 8%), 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
 }
 .jdbc-menu { @include menu.surface; z-index: 2010; background: var(--floating-surface); border-color: var(--floating-border); }
 .jdbc-menu-item {

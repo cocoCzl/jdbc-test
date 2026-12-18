@@ -69,6 +69,25 @@ describe("API client", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(failure);
     await expect(request("/runs")).rejects.toBe(failure);
   });
+  it("preserves custom AbortSignal reasons and Headers instances", async () => {
+    const controller = new AbortController();
+    const reason = new Error("user-cancelled");
+    controller.abort(reason);
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(reason);
+    await expect(
+      request("/runs", {
+        method: "post",
+        signal: controller.signal,
+        headers: new Headers({ "X-Trace-Id": "trace-1" }),
+        body: JSON.stringify({ ok: true }),
+      }),
+    ).rejects.toBe(reason);
+    const sentHeaders = fetch.mock.calls[0][1]!.headers as Headers;
+    expect(sentHeaders).toBeInstanceOf(Headers);
+    expect(sentHeaders.get("X-Trace-Id")).toBe("trace-1");
+    expect(sentHeaders.get("Accept")).toBe("application/json");
+    expect(sentHeaders.get("Content-Type")).toBe("application/json");
+  });
   it("rejects malformed server JSON", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("not-json"));
     await expect(request("/runs")).rejects.toMatchObject({

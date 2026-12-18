@@ -1,5 +1,5 @@
 import { outcomePresentation } from "./run-outcome";
-import { t } from "i18next";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import type { Run } from "@/types/api";
 import { StatusBadge } from "@/components/common";
@@ -18,6 +18,7 @@ export function RunIdentityCell({ run }: { run: Run }) {
 }
 
 export function RunStatusCell({ run }: { run: Run }) {
+  useTranslation();
   return <StatusBadge {...outcomePresentation(run)} />;
 }
 
@@ -33,12 +34,13 @@ function ResultMetric({ label, value, tone }: {
 }
 
 export function RunResultSummary({ run }: { run: Run }) {
+  const { t } = useTranslation();
   const notRun = run.accounting?.notRun;
   const incomplete = run.accounting?.incomplete;
   return <div className="run-results">
     <ResultMetric label={t("ui.passed")} value={run.passed} tone="success" />
     <ResultMetric label={t("ui.failed")} value={run.failed} tone="danger" />
-    <ResultMetric label={t("ui.skipped")} value={run.skipped} tone="warning" />
+    <ResultMetric label={t("ui.skipped")} value={run.skipped} />
     <ResultMetric label={t("ui.aborted")} value={abortedCount(run)} tone="warning" />
     {isTerminal(run.status) && notRun != null && notRun > 0
       ? <div className="run-result-extra"><ResultMetric label={t("ui.notRun")} value={notRun} tone="warning" /></div>

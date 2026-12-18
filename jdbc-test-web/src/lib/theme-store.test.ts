@@ -58,6 +58,19 @@ describe("theme preference and lifecycle", () => {
     createThemeStore().setPreference(preference);
     expect(createThemeStore().getSnapshot()).toEqual({preference, resolved: preference === "light" ? "light" : "dark"});
   });
+  it("synchronizes theme changes across tabs via storage events", () => {
+    system(false);
+    const store = createThemeStore();
+    const notify = vi.fn();
+    const off = store.subscribe(notify);
+    window.dispatchEvent(new StorageEvent("storage", { key: THEME_STORAGE_KEY, newValue: "dark" }));
+    expect(store.getSnapshot()).toEqual({ preference: "dark", resolved: "dark" });
+    expect(notify).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new StorageEvent("storage", { key: "other-key", newValue: "light" }));
+    expect(store.getSnapshot()).toEqual({ preference: "dark", resolved: "dark" });
+    expect(notify).toHaveBeenCalledTimes(1);
+    off();
+  });
   it("works when reads and writes throw and matchMedia is unavailable", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Denied", "SecurityError"); });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Denied", "SecurityError"); });

@@ -34,15 +34,6 @@
 .run-connection-type { grid-column: 2; justify-self: start; max-width: 100%; padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .run-connection-url { grid-column: 1 / -1; min-width: 0; }
 .run-connection-status { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
-.jdbc-url-compact {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  .jdbc-button { width: 36px; height: 36px; min-height: 36px; padding: 0; color: var(--primary); }
-  .jdbc-button:hover { color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, var(--card)); }
-}
 .wizard-actions:has(.wizard-current-connection) { flex-wrap: wrap; }
 .wizard-actions .wizard-back-selection { flex-basis: 200px; }
 @media (min-width: 640px) and (max-width: 1023px) {
