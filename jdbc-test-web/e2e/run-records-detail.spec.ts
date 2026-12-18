@@ -118,6 +118,8 @@ for (const locale of ["zh-CN", "en"]) for (const theme of ["light", "dark"]) {
       }
     }
     await page.goto("/runs/active");
+    await expect(page.getByRole("progressbar")).toBeVisible();
+    await page.waitForFunction(() => Boolean((window as unknown as { runEvents?: EventTarget }).runEvents));
     live = { ...live, status: "GENERATING_REPORT", completedCases: 23 };
     await page.evaluate(() => (window as unknown as { runEvents: EventTarget }).runEvents.dispatchEvent(new MessageEvent("run.status", { data: JSON.stringify({ runId: "active", status: "GENERATING_REPORT", completedCases: 23 }) })));
     await expect(page.getByText(zh ? "正在生成报告" : "Generating report", { exact: true }).first()).toBeVisible();

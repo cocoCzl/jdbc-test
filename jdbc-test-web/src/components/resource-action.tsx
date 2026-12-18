@@ -17,7 +17,7 @@ export function ResourceAction({ label, icon: Icon, href, onClick, disabled, pen
 }) {
   const unavailable = disabled || pending;
   const description = unavailable && reason ? `${label} · ${reason}` : label;
-  const content = pending ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <Icon aria-hidden="true" />;
+  const content = pending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Icon aria-hidden="true" />;
   const asLink = !!href && !unavailable;
   return <Tooltip label={description}>
     <span className="resource-action-trigger" tabIndex={unavailable ? 0 : undefined}

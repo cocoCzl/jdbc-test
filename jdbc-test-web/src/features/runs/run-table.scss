@@ -94,7 +94,7 @@
   --run-name-width: clamp(260px, calc(var(--run-table-width) * .23), 480px);
   --run-results-width: clamp(184px, calc(var(--run-table-width) * .14), 240px);
   /* Bound the name and utility columns; connection and driver share the balance. */
-  --run-resource-width: calc(var(--run-table-width) - var(--run-name-width) - var(--run-results-width) - 540px);
+  --run-resource-width: calc(var(--run-table-width) - var(--run-name-width) - var(--run-results-width) - 584px);
   min-width: 1180px;
   :is(th, td) { padding-inline: 10px; }
   th:nth-child(1) { width: var(--run-name-width); }

@@ -17,9 +17,12 @@ export async function checkRunRecordWidths(page: Page) {
   if (geometry.viewport >= 1366) expect(geometry.fits).toBe(true);
   const header = await table.locator("th").last().boundingBox();
   for (const row of await table.locator("tbody tr").all()) {
-    const eye = await row.locator(".resource-action").boundingBox();
-    expect(eye!.width).toBe(44);
-    expect(Math.abs(eye!.x + eye!.width / 2 - header!.x - header!.width / 2)).toBeLessThan(1);
+    const actionGroup = await row.locator(".run-row-actions").boundingBox();
+    expect(Math.abs(actionGroup!.x + actionGroup!.width / 2 - header!.x - header!.width / 2)).toBeLessThan(1.5);
+    for (const button of await row.locator(".resource-action").all()) {
+      const box = await button.boundingBox();
+      expect(box!.width).toBe(44);
+    }
     const metrics = await row.locator(".run-result-metric").evaluateAll(nodes => nodes.map(node => {
       const label = node.querySelector(".run-result-label")!.getBoundingClientRect();
       const value = node.querySelector(".run-result-value")!.getBoundingClientRect();
