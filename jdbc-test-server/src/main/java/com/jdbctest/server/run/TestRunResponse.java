@@ -20,7 +20,8 @@ public record TestRunResponse(UUID id, long eventSequence, TestRunStatus status,
     com.jdbctest.server.connection.AdapterResponse adapterSnapshot,
     tools.jackson.databind.JsonNode sqlPackage, String workerTerminationReason,
     boolean workerReportValidated, String sqlDialect, String name, String executionOutcome,
-    boolean historicalOutcome, String workerArtifactSha256, Integer workerExitCode, tools.jackson.databind.JsonNode workerFinalEvent) {
+    boolean historicalOutcome, String workerArtifactSha256, Integer workerExitCode,
+    tools.jackson.databind.JsonNode workerFinalEvent) {
 
     public record ConnectionSnapshot(UUID id, String name, String databaseType, String adapterId,
         String jdbcUrl) {
