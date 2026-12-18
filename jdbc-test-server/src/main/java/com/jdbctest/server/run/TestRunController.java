@@ -18,12 +18,14 @@ final class TestRunController {
 
     private static final long MAX_REPORT_BYTES = 32L * 1024 * 1024;
     private final TestRunService service;
+    private final RunComparisonService comparison;
     private final RunEventPublisher events;
     private final DriverStorageProperties storage;
 
-    TestRunController(TestRunService service, RunEventPublisher events,
-        DriverStorageProperties storage) {
+    TestRunController(TestRunService service, RunComparisonService comparison,
+        RunEventPublisher events, DriverStorageProperties storage) {
         this.service = service;
+        this.comparison = comparison;
         this.events = events;
         this.storage = storage;
     }
@@ -40,12 +42,19 @@ final class TestRunController {
         @RequestParam(value = "sort", defaultValue = "createdAt,desc") String sort,
         @RequestParam(value = "status", required = false) TestRunStatus status,
         @RequestParam(value = "statusGroup", required = false) String statusGroup,
+        @RequestParam(value = "q", required = false) String query,
         @RequestParam Map<String, String> parameters) {
         if (parameters.containsKey("status") && parameters.containsKey("statusGroup")) {
             throw new RunException(org.springframework.http.HttpStatus.BAD_REQUEST,
                 "CONFLICTING_STATUS_FILTERS", "Use either status or statusGroup, not both");
         }
-        return service.list(page, size, sort, status, TestRunStatusGroup.parse(statusGroup));
+        return service.list(page, size, sort, status, TestRunStatusGroup.parse(statusGroup), query);
+    }
+
+    @GetMapping("/compare")
+    RunComparisonResponse compare(@RequestParam("baselineId") UUID baselineId,
+        @RequestParam("candidateId") UUID candidateId) {
+        return comparison.compare(baselineId, candidateId);
     }
 
     @GetMapping("/{id}")
@@ -60,7 +69,8 @@ final class TestRunController {
     }
 
     @GetMapping(value = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    SseEmitter events(@PathVariable("id") UUID id, jakarta.servlet.http.HttpServletRequest request) {
+    SseEmitter events(@PathVariable("id") UUID id,
+        jakarta.servlet.http.HttpServletRequest request) {
         return service.subscribe(id, events,
             ready -> request.setAttribute(RunEventMvcConfiguration.READY_ATTRIBUTE, ready));
     }
@@ -71,8 +81,9 @@ final class TestRunController {
         @RequestParam(value = "size", defaultValue = "20") int size,
         @RequestParam(value = "sort", defaultValue = "scenarioId,asc") String sort,
         @RequestParam(value = "status", required = false) TestCaseResultStatus status,
-        @RequestParam(value = "moduleId", required = false) String moduleId) {
-        return service.results(id, page, size, sort, status, moduleId);
+        @RequestParam(value = "moduleId", required = false) String moduleId,
+        @RequestParam(value = "q", required = false) String query) {
+        return service.results(id, page, size, sort, status, moduleId, query);
     }
 
     @GetMapping("/{id}/report")

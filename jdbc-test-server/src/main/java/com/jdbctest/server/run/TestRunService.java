@@ -9,6 +9,7 @@ import com.jdbctest.server.driver.JdbcDriverPackageEntity;
 import com.jdbctest.server.driver.JdbcDriverPackageRepository;
 import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
+import com.jdbctest.server.web.SearchQueries;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -274,22 +275,43 @@ final class TestRunService {
     }
 
     PageResponse<TestRunResponse> list(int page, int size, String sort, TestRunStatus status) {
-        return list(page, size, sort, status, null);
+        return list(page, size, sort, status, null, null);
     }
 
     PageResponse<TestRunResponse> list(int page, int size, String sort, TestRunStatus status,
         TestRunStatusGroup statusGroup) {
+        return list(page, size, sort, status, statusGroup, null);
+    }
+
+    PageResponse<TestRunResponse> list(int page, int size, String sort, TestRunStatus status,
+        TestRunStatusGroup statusGroup, String queryText) {
         if (status != null && statusGroup != null) {
             throw problem(HttpStatus.BAD_REQUEST, "CONFLICTING_STATUS_FILTERS",
                 "Use either status or statusGroup, not both");
         }
         var primary = page(page, size, sort, RUN_SORTS, "createdAt,desc");
         var pageable = primary.withSort(primary.getSort().and(Sort.by("id")));
+        String normalizedQuery = SearchQueries.normalize(queryText);
         return transactions.execute(tx -> {
             org.springframework.data.jpa.domain.Specification<TestRunEntity> filter =
                 statusGroup != null
                     ? groupFilter(statusGroup) : (root, query, builder) -> status == null
                     ? builder.conjunction() : builder.equal(root.get("status"), status);
+            if (normalizedQuery != null) {
+                String pattern = SearchQueries.likePattern(normalizedQuery);
+                filter = filter.and((root, query, builder) -> builder.or(
+                    SearchQueries.containsIgnoreCase(builder, root.get("name"), pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("connectionNameSnapshot"),
+                        pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("driverNameSnapshot"),
+                        pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("driverVersionSnapshot"),
+                        pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("databaseTypeSnapshot"),
+                        pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("adapterIdSnapshot"),
+                        pattern)));
+            }
             var value = runs.findBy(filter, query -> query.as(RunListView.class).page(pageable));
             var ids = value.getContent().stream().map(RunListView::getId).toList();
             var selections = ids.isEmpty()
@@ -312,18 +334,49 @@ final class TestRunService {
 
     PageResponse<TestCaseResultResponse> results(UUID runId, int page, int size, String sort,
         TestCaseResultStatus status, String moduleId) {
+        return results(runId, page, size, sort, status, moduleId, null);
+    }
+
+    PageResponse<TestCaseResultResponse> results(UUID runId, int page, int size, String sort,
+        TestCaseResultStatus status, String moduleId, String queryText) {
         var primary = page(page, size, sort, RESULT_SORTS, "scenarioId,asc");
         var pageable = primary.withSort(primary.getSort().and(Sort.by("scenarioId")));
         String module = moduleId == null || moduleId.isBlank() ? null : moduleId;
+        String normalizedQuery = SearchQueries.normalize(queryText);
         return transactions.execute(tx -> {
             if (!runs.existsById(runId)) {
                 throw problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found");
             }
-            var value = status != null && module != null
-                ? results.findByRun_IdAndStatusAndModuleId(runId, status, module, pageable)
-                : status != null ? results.findByRun_IdAndStatus(runId, status, pageable)
-                    : module != null ? results.findByRun_IdAndModuleId(runId, module, pageable)
-                        : results.findByRun_Id(runId, pageable);
+            org.springframework.data.domain.Page<TestCaseResultEntity> value;
+            if (normalizedQuery != null) {
+                String pattern = SearchQueries.likePattern(normalizedQuery);
+                org.springframework.data.jpa.domain.Specification<TestCaseResultEntity> spec =
+                    (root, query, builder) -> {
+                        var predicates =
+                            new java.util.ArrayList<jakarta.persistence.criteria.Predicate>(4);
+                        predicates.add(builder.equal(root.get("run").get("id"), runId));
+                        if (status != null) {
+                            predicates.add(builder.equal(root.get("status"), status));
+                        }
+                        if (module != null) {
+                            predicates.add(builder.equal(root.get("moduleId"), module));
+                        }
+                        predicates.add(builder.or(
+                            SearchQueries.containsIgnoreCase(builder, root.get("scenarioId"),
+                                pattern),
+                            SearchQueries.containsIgnoreCase(builder, root.get("displayName"),
+                                pattern)));
+                        return builder.and(predicates.toArray(
+                            jakarta.persistence.criteria.Predicate[]::new));
+                    };
+                value = results.findAll(spec, pageable);
+            } else {
+                value = status != null && module != null
+                    ? results.findByRun_IdAndStatusAndModuleId(runId, status, module, pageable)
+                    : status != null ? results.findByRun_IdAndStatus(runId, status, pageable)
+                        : module != null ? results.findByRun_IdAndModuleId(runId, module, pageable)
+                            : results.findByRun_Id(runId, pageable);
+            }
             return new PageResponse<>(value.getContent().stream().map(this::result).toList(),
                 value.getNumber(), value.getSize(), value.getTotalElements(),
                 value.getTotalPages());
@@ -479,7 +532,7 @@ final class TestRunService {
         };
     }
 
-    private TestRunResponse response(TestRunEntity run) {
+    TestRunResponse response(TestRunEntity run) {
         return response(run, sanitizeExecutionInput(run.getExecutionInput()));
     }
 

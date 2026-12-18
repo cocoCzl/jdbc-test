@@ -3,6 +3,7 @@ package com.jdbctest.server.driver;
 import com.jdbctest.server.connection.DatabaseConnectionProfileRepository;
 import com.jdbctest.server.run.TestRunRepository;
 import com.jdbctest.server.web.PageRequests;
+import com.jdbctest.server.web.SearchQueries;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
@@ -98,18 +99,36 @@ final class DriverService {
     }
 
     DriverPageResponse list(int page, int size, String sort) {
+        return list(page, size, sort, null);
+    }
+
+    DriverPageResponse list(int page, int size, String sort, String queryText) {
         var pageable = PageRequests.parse(page, size, sort, SORT_FIELDS, "createdAt,desc",
             message -> new DriverException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message));
-        var result = packages.findAll(pageable);
+        String normalizedQuery = SearchQueries.normalize(queryText);
+        org.springframework.data.domain.Page<JdbcDriverPackageEntity> result;
+        if (normalizedQuery != null) {
+            String pattern = SearchQueries.likePattern(normalizedQuery);
+            org.springframework.data.jpa.domain.Specification<JdbcDriverPackageEntity> spec =
+                (root, query, builder) -> builder.or(
+                    SearchQueries.containsIgnoreCase(builder, root.get("name"), pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("vendor"), pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("version"), pattern),
+                    SearchQueries.containsIgnoreCase(builder, root.get("driverClass"), pattern));
+            result = packages.findAll(spec, pageable);
+        } else {
+            result = packages.findAll(pageable);
+        }
         if (result.isEmpty()) {
             return new DriverPageResponse(List.of(), result.getNumber(), result.getSize(),
                 result.getTotalElements(), result.getTotalPages());
         }
         var byDriver = artifacts.findByDriver_IdIn(result.getContent().stream()
-            .map(JdbcDriverPackageEntity::getId).toList()).stream()
+                .map(JdbcDriverPackageEntity::getId).toList()).stream()
             .collect(java.util.stream.Collectors.groupingBy(item -> item.getDriver().getId()));
         List<DriverResponse> items = result.getContent().stream()
-            .map(entity -> response(entity, byDriver.getOrDefault(entity.getId(), List.of()))).toList();
+            .map(entity -> response(entity, byDriver.getOrDefault(entity.getId(), List.of())))
+            .toList();
         return new DriverPageResponse(items, result.getNumber(), result.getSize(),
             result.getTotalElements(), result.getTotalPages());
     }
@@ -117,7 +136,8 @@ final class DriverService {
     DriverResponse update(UUID id, UpdateDriverRequest request) {
         return transactions.execute(status -> {
             JdbcDriverPackageEntity entity = packages.findForUpdate(id).orElseThrow(
-                () -> new DriverException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND", "Driver was not found"));
+                () -> new DriverException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND",
+                    "Driver was not found"));
             requireActive(request.driverClass(), request.urlPrefix(), request.defaultSqlDialect());
             entity.updateMetadata(required(request.name()), required(request.vendor()),
                 required(request.version()), optional(request.urlPrefix()),
@@ -159,8 +179,10 @@ final class DriverService {
         // Serialize only snapshot acquisition; no transaction or row lock spans Worker execution.
         ValidationInput input = transactions.execute(tx -> {
             var entity = packages.findForUpdate(id).orElseThrow(
-                () -> new DriverException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND", "Driver was not found"));
-            requireActive(entity.getDriverClass(), entity.getUrlPrefix(), entity.getDefaultSqlDialect());
+                () -> new DriverException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND",
+                    "Driver was not found"));
+            requireActive(entity.getDriverClass(), entity.getUrlPrefix(),
+                entity.getDefaultSqlDialect());
             long revision = entity.beginValidation();
             packages.saveAndFlush(entity);
             return new ValidationInput(revision, entity.getDriverClass(),
@@ -168,11 +190,13 @@ final class DriverService {
                     .map(item -> storage.resolve(item.getStorageKey())).toList());
         });
         try {
-            DriverValidationResponse result = validationProcess.validate(input.driverClass(), input.files());
+            DriverValidationResponse result = validationProcess.validate(input.driverClass(),
+                input.files());
             applyValidation(id, input.revision(), DriverPackageStatus.VALIDATED);
             return result;
         } catch (DriverException exception) {
-            if (!Set.of("WORKER_UNAVAILABLE", "WORKER_BUSY", "DRIVER_VALIDATION_STALE").contains(exception.code())) {
+            if (!Set.of("WORKER_UNAVAILABLE", "WORKER_BUSY", "DRIVER_VALIDATION_STALE")
+                .contains(exception.code())) {
                 applyValidation(id, input.revision(), DriverPackageStatus.INVALID);
             }
             throw exception;
@@ -180,14 +204,16 @@ final class DriverService {
     }
 
     private void applyValidation(UUID id, long revision, DriverPackageStatus status) {
-        Integer applied = transactions.execute(tx -> packages.applyValidation(id, revision, status, java.time.Instant.now()));
+        Integer applied = transactions.execute(
+            tx -> packages.applyValidation(id, revision, status, java.time.Instant.now()));
         if (!Integer.valueOf(1).equals(applied)) {
             throw new DriverException(HttpStatus.CONFLICT, "DRIVER_VALIDATION_STALE",
                 "Driver configuration changed, another validation started, or the driver was deleted; retry");
         }
     }
 
-    private record ValidationInput(long revision, String driverClass, List<java.nio.file.Path> files) {
+    private record ValidationInput(long revision, String driverClass,
+        List<java.nio.file.Path> files) {
 
     }
 
@@ -273,6 +299,7 @@ final class DriverService {
             entity.getStatus(), entity.getPackageFingerprint(), entity.getCreatedAt().toString(),
             entity.getUpdatedAt().toString(), records.stream().map(
             item -> new DriverArtifactResponse(item.getId(), item.getFileName(), item.getSize(),
-                item.getSha256())).toList(), entity.getDataSources(), entity.getDefaultSqlDialect());
+                item.getSha256())).toList(), entity.getDataSources(),
+            entity.getDefaultSqlDialect());
     }
 }

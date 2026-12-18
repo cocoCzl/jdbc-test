@@ -11,6 +11,7 @@ import com.jdbctest.server.run.TestRunRepository;
 import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
 import com.jdbctest.server.web.PageRequests;
+import com.jdbctest.server.web.SearchQueries;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -75,7 +76,8 @@ final class ConnectionService {
             entity.setExecutionScope(optional(request.executionDatabase()),
                 optional(request.executionSchema()));
             entity.setSqlDialect(effectiveDialect(values.adapterId(),
-                request.sqlDialect() == null ? driver.getDefaultSqlDialect() : request.sqlDialect()));
+                request.sqlDialect() == null ? driver.getDefaultSqlDialect()
+                    : request.sqlDialect()));
             validateScope(entity);
             entity.setDescription(values.description());
             entity.setDefaultDriver(driver);
@@ -91,19 +93,46 @@ final class ConnectionService {
     }
 
     ConnectionPageResponse list(int page, int size, String sort) {
-        return list(page, size, sort, null);
+        return list(page, size, sort, null, null);
     }
 
     ConnectionPageResponse list(int page, int size, String sort, String adapterId) {
+        return list(page, size, sort, adapterId, null);
+    }
+
+    ConnectionPageResponse list(int page, int size, String sort, String adapterId,
+        String queryText) {
         var pageable = PageRequests.parse(page, size, sort, SORT_FIELDS,
             "createdAt,desc", this::invalid);
         String filter = adapterId == null || adapterId.isBlank() ? null : adapterId.trim();
         if (filter != null && filter.length() > 100) {
             throw invalid("Invalid adapter filter");
         }
+        String normalizedQuery = SearchQueries.normalize(queryText);
         return transactions.execute(status -> {
-            var result = filter == null ? connections.findAll(pageable)
-                : connections.findByAdapterId(filter, pageable);
+            org.springframework.data.domain.Page<DatabaseConnectionProfileEntity> result;
+            if (normalizedQuery != null) {
+                String pattern = SearchQueries.likePattern(normalizedQuery);
+                org.springframework.data.jpa.domain.Specification<DatabaseConnectionProfileEntity> spec =
+                    (root, query, builder) -> {
+                        var match = builder.or(
+                            SearchQueries.containsIgnoreCase(builder, root.get("name"), pattern),
+                            SearchQueries.containsIgnoreCase(builder, root.get("databaseType"),
+                                pattern),
+                            SearchQueries.containsIgnoreCase(builder, root.get("adapterId"),
+                                pattern),
+                            SearchQueries.containsIgnoreCase(builder, root.get("username"),
+                                pattern),
+                            SearchQueries.containsIgnoreCase(builder, root.get("description"),
+                                pattern));
+                        return filter == null ? match
+                            : builder.and(builder.equal(root.get("adapterId"), filter), match);
+                    };
+                result = connections.findAll(spec, pageable);
+            } else {
+                result = filter == null ? connections.findAll(pageable)
+                    : connections.findByAdapterId(filter, pageable);
+            }
             return new ConnectionPageResponse(
                 result.getContent().stream().map(this::response).toList(),
                 result.getNumber(), result.getSize(), result.getTotalElements(),
@@ -263,7 +292,8 @@ final class ConnectionService {
         String type =
             event == null ? "CONNECTION_FAILED"
                 : event.path("errorType").asString("CONNECTION_FAILED");
-        Set<String> supported = Set.of("DRIVER_DOES_NOT_ACCEPT_URL", "CONNECTION_DRIVER_LOAD_FAILED",
+        Set<String> supported = Set.of("DRIVER_DOES_NOT_ACCEPT_URL",
+            "CONNECTION_DRIVER_LOAD_FAILED",
             "CONNECTION_METADATA_FAILED", "CONNECTION_AUTHENTICATION_FAILED",
             "CONNECTION_DATABASE_NOT_FOUND", "CONNECTION_REJECTED", "CONNECTION_UNKNOWN");
         String code = supported.contains(type) ? type : "CONNECTION_UNKNOWN";
@@ -316,7 +346,8 @@ final class ConnectionService {
             return execution.requireDialect(requested).sqlDialect().code();
         } catch (IllegalArgumentException exception) {
             throw new ConnectionException(HttpStatus.UNPROCESSABLE_CONTENT,
-                "ADAPTER_DIALECT_UNSUPPORTED", "Selected dialect has no matching adapter resources");
+                "ADAPTER_DIALECT_UNSUPPORTED",
+                "Selected dialect has no matching adapter resources");
         }
     }
 
@@ -372,7 +403,8 @@ final class ConnectionService {
             () -> new ConnectionException(HttpStatus.NOT_FOUND, "DRIVER_NOT_FOUND",
                 "Driver was not found"));
         try {
-            com.jdbctest.catalog.ExecutionSupport.requireActive(driver.getDriverClass(), driver.getUrlPrefix(), driver.getDefaultSqlDialect());
+            com.jdbctest.catalog.ExecutionSupport.requireActive(driver.getDriverClass(),
+                driver.getUrlPrefix(), driver.getDefaultSqlDialect());
         } catch (IllegalArgumentException exception) {
             throw new ConnectionException(HttpStatus.UNPROCESSABLE_CONTENT,
                 "DATABASE_SUPPORT_RETIRED", "SQL Server execution is no longer supported");

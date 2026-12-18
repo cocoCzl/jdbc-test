@@ -35,8 +35,9 @@ final class ConnectionController {
     ConnectionPageResponse list(@RequestParam(value = "page", defaultValue = "0") int page,
         @RequestParam(value = "size", defaultValue = "20") int size,
         @RequestParam(value = "sort", defaultValue = "createdAt,desc") String sort,
-        @RequestParam(value = "adapterId", required = false) String adapterId) {
-        return service.list(page, size, sort, adapterId);
+        @RequestParam(value = "adapterId", required = false) String adapterId,
+        @RequestParam(value = "q", required = false) String query) {
+        return service.list(page, size, sort, adapterId, query);
     }
 
     @GetMapping("/{id}")

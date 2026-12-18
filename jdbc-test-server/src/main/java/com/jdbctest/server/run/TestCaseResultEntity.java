@@ -16,6 +16,10 @@ public class TestCaseResultEntity {
     @Column(name = "contract_invoked", nullable = false)
     private boolean contractInvoked;
 
+    public String getContractConclusion() {
+        return contractConclusion;
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -55,7 +59,8 @@ public class TestCaseResultEntity {
     void setExecutionEvidence(String value) {
         executionEvidence = value;
         var evidence = RunExecutionOutcome.evidence(value);
-        contractConclusion = evidence.has("conclusion") ? evidence.path("conclusion").asString() : null;
+        contractConclusion =
+            evidence.has("conclusion") ? evidence.path("conclusion").asString() : null;
         requirementScope = evidence.path("requirementScope").asString(null);
         contractInvoked = evidence.path("contractInvoked").asBoolean(false);
     }

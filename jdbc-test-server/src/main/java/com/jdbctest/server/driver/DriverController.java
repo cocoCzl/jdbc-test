@@ -47,8 +47,9 @@ final class DriverController {
     @GetMapping
     DriverPageResponse list(@RequestParam(value = "page", defaultValue = "0") int page,
         @RequestParam(value = "size", defaultValue = "20") int size,
-        @RequestParam(value = "sort", defaultValue = "createdAt,desc") String sort) {
-        return service.list(page, size, sort);
+        @RequestParam(value = "sort", defaultValue = "createdAt,desc") String sort,
+        @RequestParam(value = "q", required = false) String query) {
+        return service.list(page, size, sort, query);
     }
 
     @PatchMapping("/{id}")
