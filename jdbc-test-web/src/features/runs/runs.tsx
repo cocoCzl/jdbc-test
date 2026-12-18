@@ -2,7 +2,7 @@ import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Plus } from "lucide-react";
+import { GitCompareArrows, Plus } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -12,6 +12,8 @@ import { isTerminal, runStatusGroupOrder, runStatusGroups } from "@/lib/status";
 import { plural } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { DataTable, Pagination } from "@/components/data-table";
+import { SearchInput } from "@/components/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   EmptyState,
   ErrorState,
@@ -23,7 +25,16 @@ export default function Runs() {
   const [page, setPage] = useState(0);
   const [statusGroup, setStatusGroup] = useState<RunStatusGroup | "">("");
   const [sort, setSort] = useState("createdAt,desc");
-  const params = { page, size: 20, sort, statusGroup: statusGroup || undefined };
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
+  const params = {
+    page,
+    size: 20,
+    sort,
+    statusGroup: statusGroup || undefined,
+    q: debouncedSearch || undefined,
+  };
+  const hasFilters = Boolean(statusGroup || debouncedSearch);
   const query = useQuery({
     queryKey: runsKeys.list(params),
     queryFn: ({ signal }) => runsApi.list(params, signal),
@@ -39,9 +50,26 @@ export default function Runs() {
           <h1 className="page-title">{t("ui.runHistory")}</h1>
           <p>{t("ui.openARunToViewItsTest")}{query.data ? ` · ${plural(query.data.totalElements, "record")}` : ""}</p>
         </div>
-        <Button asChild><Link to="/runs/new"><Plus />{t("ui.newRun")}</Link></Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/runs/compare">
+              <GitCompareArrows aria-hidden="true" />
+              {t("compare.action")}
+            </Link>
+          </Button>
+          <Button asChild><Link to="/runs/new"><Plus aria-hidden="true" />{t("ui.newRun")}</Link></Button>
+        </div>
       </div>
       <div className="run-history-toolbar">
+        <SearchInput
+          value={search}
+          onChange={(value) => {
+            setSearch(value);
+            setPage(0);
+          }}
+          placeholder={t("search.runsPlaceholder")}
+          label={t("search.runsPlaceholder")}
+        />
         <label>
           {t("ui.status")}<Select
             aria-label={t("ui.filterRunStatus")}
@@ -87,17 +115,20 @@ export default function Runs() {
             className="run-table run-table--history"
             empty={
               <EmptyState
-                title={statusGroup ? t("run.noMatchingRuns") : t("ui.noTestRunsYet")}
+                title={hasFilters ? t("run.noMatchingRuns") : t("ui.noTestRunsYet")}
                 description={
-                  statusGroup
+                  statusGroup && !debouncedSearch
                     ? t("ui.noRunsMatchThisStatus")
-                    : t("ui.startYourFirstCompatibilityRunAndBuild")
+                    : hasFilters
+                      ? t("search.noMatchingRunsHint")
+                      : t("ui.startYourFirstCompatibilityRunAndBuild")
                 }
                 action={
-                  statusGroup ? <Button variant="outline" onClick={() => {
+                  hasFilters ? <Button variant="outline" onClick={() => {
                     setStatusGroup("");
+                    setSearch("");
                     setPage(0);
-                  }}>{t("run.clearFilter")}</Button> : <Button asChild variant="outline">
+                  }}>{statusGroup && !debouncedSearch ? t("run.clearFilter") : t("results.clearFilters")}</Button> : <Button asChild variant="outline">
                     <Link to="/runs/new">{t("ui.createATestRun")}</Link>
                   </Button>
                 }

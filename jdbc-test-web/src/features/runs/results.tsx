@@ -14,7 +14,10 @@ import { formatDuration } from "@/lib/format";
 import { DataTable, Pagination } from "@/components/data-table";
 import { Dialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { SearchInput } from "@/components/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
+  CopyButton,
   EmptyState,
   ErrorState,
   Loading,
@@ -28,6 +31,11 @@ export function FailureDetail({
   close: () => void;
 }) {
   useTranslation();
+  const executionEvidence = result?.executionEvidence;
+  const rawEvidenceJson = useMemo(
+    () => executionEvidence ? JSON.stringify(executionEvidence, null, 2) : "",
+    [executionEvidence],
+  );
   return (
     <Dialog
       open={!!result}
@@ -60,8 +68,8 @@ export function FailureDetail({
                 {step.expected !== undefined ? <><p>{t("sql.expected")}</p><pre className="run-evidence">{JSON.stringify(step.expected, null, 2)}</pre></> : null}
                 {step.actual !== undefined || step.failure !== undefined ? <><p>{t("sql.actual")}</p><pre className="run-evidence">{JSON.stringify(step.actual !== undefined ? step.actual : step.failure, null, 2)}</pre></> : null}
               </details>)}</section> : null}
-            {result.stackTrace ? <details><summary className="cursor-pointer text-sm font-medium">{t("ui.stackTrace")}</summary><pre className="run-evidence mt-2">{result.stackTrace}</pre></details> : null}
-            {result.executionEvidence ? <details><summary className="cursor-pointer text-sm font-medium">{t("record.rawEvidence")}</summary><pre className="run-evidence mt-2">{JSON.stringify(result.executionEvidence, null, 2)}</pre></details> : null}
+            {result.stackTrace ? <details><summary className="cursor-pointer text-sm font-medium">{t("ui.stackTrace")}</summary><div className="mt-2 flex justify-end"><CopyButton value={result.stackTrace} label={t("ui.stackTrace")} /></div><pre className="run-evidence mt-1">{result.stackTrace}</pre></details> : null}
+            {rawEvidenceJson ? <details><summary className="cursor-pointer text-sm font-medium">{t("record.rawEvidence")}</summary><div className="mt-2 flex justify-end"><CopyButton value={rawEvidenceJson} label={t("record.rawEvidence")} /></div><pre className="run-evidence mt-1">{rawEvidenceJson}</pre></details> : null}
           </>
         ) : null}
       </div>
@@ -73,6 +81,7 @@ export type ResultsFilterState = {
   status: ResultStatus | "";
   moduleId: string;
   sort: string;
+  q?: string;
 };
 
 export default function Results({
@@ -94,10 +103,13 @@ export default function Results({
     status: initialStatus,
     moduleId: "",
     sort: "scenarioId,asc",
+    q: "",
   });
   const current = state ?? localState;
   const updateState = onStateChange ?? setLocalState;
   const { page, status, moduleId, sort } = current;
+  const search = current.q ?? "";
+  const debouncedSearch = useDebouncedValue(search.trim());
   const setPage = (nextPage: number) => updateState({ ...current, page: nextPage });
   const setStatus = (nextStatus: ResultStatus | "") =>
     updateState({ ...current, status: nextStatus, page: 0 });
@@ -105,14 +117,17 @@ export default function Results({
     updateState({ ...current, moduleId: nextModule, page: 0 });
   const setSort = (nextSort: string) =>
     updateState({ ...current, sort: nextSort, page: 0 });
+  const setSearch = (nextSearch: string) =>
+    updateState({ ...current, q: nextSearch, page: 0 });
   const [selected, setSelected] = useState<CaseResult | null>(null);
-  const hasFilters = Boolean(status || moduleId);
+  const hasFilters = Boolean(status || moduleId || debouncedSearch);
   const params = {
     page,
     size: 20,
     sort,
     status: status || undefined,
     moduleId: moduleId || undefined,
+    q: debouncedSearch || undefined,
   };
   const query = useQuery({
     queryKey: [...runsKeys.results(id), params],
@@ -150,6 +165,12 @@ export default function Results({
   return (
     <>
       <div className="run-result-toolbar">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder={t("search.resultsPlaceholder")}
+          label={t("search.resultsPlaceholder")}
+        />
         <label className="text-xs text-muted-foreground">
           {t("ui.status")}<Select
             aria-label={t("ui.filterResultStatus")}
@@ -214,7 +235,7 @@ export default function Results({
                   hasFilters ? (
                     <Button
                       variant="outline"
-                      onClick={() => updateState({ ...current, status: "", moduleId: "", page: 0 })}
+                      onClick={() => updateState({ ...current, status: "", moduleId: "", q: "", page: 0 })}
                     >
                       {t("results.clearFilters")}
                     </Button>

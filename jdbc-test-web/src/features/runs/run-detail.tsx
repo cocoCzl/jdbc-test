@@ -7,7 +7,7 @@ import { JdbcUrl } from "@/components/jdbc-url";
 import { moduleName, profileName, runTitle } from "@/lib/presentation";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Ban, CircleDashed, Clock, LoaderCircle, Play, Plus, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Ban, CircleDashed, Clock, GitCompareArrows, LoaderCircle, Play, Plus, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
@@ -15,7 +15,6 @@ import { toast } from "sonner";
 import { ApiError, errorMessage } from "@/api/client";
 import { runsApi, runsKeys } from "@/api/runs";
 import { useRunEvents, type RunEventsState } from "@/hooks/use-run-events";
-import type { ResultStatus } from "@/types/api";
 import { isTerminal } from "@/lib/status";
 import { formatDateTime, formatDuration, formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -27,19 +26,20 @@ import {
   PageHeader,
   StatusBadge,
 } from "@/components/common";
-import Results from "./results";
+import Results, { type ResultsFilterState } from "./results";
 import Report from "./report";
 export default function RunDetail() {
   useTranslation();
   const id = useParams().id!;
   const client = useQueryClient();
   const [tab, setTab] = useState("overview");
-  const [resultsState, setResultsState] = useState<{
-    page: number;
-    status: ResultStatus | "";
-    moduleId: string;
-    sort: string;
-  }>({ page: 0, status: "", moduleId: "", sort: "scenarioId,asc" });
+  const [resultsState, setResultsState] = useState<ResultsFilterState>({
+    page: 0,
+    status: "",
+    moduleId: "",
+    sort: "scenarioId,asc",
+    q: "",
+  });
   const [cancelling, setCancelling] = useState(false);
   const liveRef = useRef<RunEventsState>("connecting");
   const query = useQuery({
@@ -100,7 +100,15 @@ export default function RunDetail() {
             {!terminal ? (
               <Button variant="destructive" onClick={() => setCancelling(true)}>
                 {t("ui.cancelRun")}</Button>
-            ) : <Button asChild><Link to="/runs/new"><Plus />{t("ui.newRun")}</Link></Button>}
+            ) : <>
+              <Button asChild variant="outline">
+                <Link to={`/runs/compare?baseline=${encodeURIComponent(run.id)}`}>
+                  <GitCompareArrows aria-hidden="true" />
+                  {t("compare.action")}
+                </Link>
+              </Button>
+              <Button asChild><Link to="/runs/new"><Plus aria-hidden="true" />{t("ui.newRun")}</Link></Button>
+            </>}
           </div>
         }
       />

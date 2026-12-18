@@ -5,6 +5,7 @@ import type {
   Page,
   ResultParams,
   Run,
+  RunComparison,
   RunParams,
   RunReport,
 } from "@/types/api";
@@ -13,6 +14,11 @@ export const runsApi = {
     request<Page<Run>>(`/runs${queryString(params)}`, { signal }),
   get: (id: string, signal?: AbortSignal) =>
     request<Run>(`/runs/${id}`, { signal }),
+  compare: (baselineId: string, candidateId: string, signal?: AbortSignal) =>
+    request<RunComparison>(
+      `/runs/compare${queryString({ baselineId, candidateId })}`,
+      { signal },
+    ),
   create: (input: CreateRun) =>
     request<Run>("/runs", { method: "POST", body: JSON.stringify(input) }),
   cancel: (id: string) =>
@@ -30,6 +36,8 @@ export const runsKeys = {
   all: ["runs"] as const,
   list: (params: RunParams) => ["runs", "list", params] as const,
   detail: (id: string) => ["runs", "detail", id] as const,
+  compare: (baselineId: string, candidateId: string) =>
+    ["runs", "compare", baselineId, candidateId] as const,
   results: (id: string) => ["runs", id, "results"] as const,
   report: (id: string) => ["runs", id, "report"] as const,
 };

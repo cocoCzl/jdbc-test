@@ -1,0 +1,190 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { finishedRun, page } from "@/test/fixtures";
+import { json, mockApi, renderPage } from "@/test/harness";
+import { chooseOption } from "@/test/select";
+import type { CaseResult, Run, RunComparison } from "@/types/api";
+
+const baselineRun: Run = {
+  ...finishedRun,
+  id: "run-base",
+  name: "PG 42.7.2 Baseline",
+  driver: { ...finishedRun.driver, version: "42.7.2" },
+  passed: 19,
+  failed: 1,
+  durationMs: 12_000,
+};
+
+const candidateRun: Run = {
+  ...finishedRun,
+  id: "run-cand",
+  name: "PG 42.7.5 Candidate",
+  driver: { ...finishedRun.driver, version: "42.7.5" },
+  passed: 19,
+  failed: 1,
+  durationMs: 11_000,
+};
+
+const comparisonFixture: RunComparison = {
+  baseline: baselineRun,
+  candidate: candidateRun,
+  environment: {
+    sameConnection: true,
+    sameAdapter: true,
+    sameDialect: true,
+    sameDriver: false,
+    sameDriverVersion: false,
+    sameProfile: true,
+    sameSelection: true,
+  },
+  summary: {
+    totalScenarios: 3,
+    newFailures: 1,
+    fixed: 1,
+    stillFailing: 0,
+    changed: 0,
+    added: 0,
+    removed: 0,
+    unchanged: 1,
+    baselinePassed: 19,
+    candidatePassed: 19,
+    passedDelta: 0,
+    baselineDurationMs: 12_000,
+    candidateDurationMs: 11_000,
+    durationDeltaMs: -1_000,
+  },
+  items: [
+    {
+      scenarioId: "statement.regression",
+      moduleId: "statement",
+      displayName: "Batch insert behavior",
+      changeType: "NEW_FAILURE",
+      baselineStatus: "PASSED",
+      candidateStatus: "FAILED",
+      baselineConclusion: "CONFORMS",
+      candidateConclusion: "CONTRACT_VIOLATION",
+      baselineDurationMs: 12,
+      candidateDurationMs: 28,
+      baselineMessage: null,
+      candidateMessage: "Expected update count 1 but got 0",
+    },
+    {
+      scenarioId: "connection.fixed",
+      moduleId: "connection",
+      displayName: "Connection timeout check",
+      changeType: "FIXED",
+      baselineStatus: "FAILED",
+      candidateStatus: "PASSED",
+      baselineConclusion: "CONTRACT_VIOLATION",
+      candidateConclusion: "CONFORMS",
+      baselineDurationMs: 40,
+      candidateDurationMs: 15,
+      baselineMessage: "Timed out waiting for connection",
+      candidateMessage: null,
+    },
+    {
+      scenarioId: "statement.unchanged",
+      moduleId: "statement",
+      displayName: "Simple select",
+      changeType: "UNCHANGED",
+      baselineStatus: "PASSED",
+      candidateStatus: "PASSED",
+      baselineConclusion: "CONFORMS",
+      candidateConclusion: "CONFORMS",
+      baselineDurationMs: 5,
+      candidateDurationMs: 5,
+      baselineMessage: null,
+      candidateMessage: null,
+    },
+  ],
+};
+
+describe("Run comparison, search, and failure copy actions", () => {
+  it("loads comparison from query params, filters differences, swaps runs, and opens detail dialog", async () => {
+    const user = userEvent.setup();
+    const api = mockApi((url) => {
+      if (url.pathname === "/api/runs") return json(page([baselineRun, candidateRun]));
+      if (url.pathname === "/api/runs/compare") return json(comparisonFixture);
+      return undefined;
+    });
+    renderPage("/runs/compare?baseline=run-base&candidate=run-cand");
+
+    expect(await screen.findByText("statement.regression")).toBeVisible();
+    expect(screen.getByText("connection.fixed")).toBeVisible();
+    // Default filter hides unchanged scenarios.
+    expect(screen.queryByText("statement.unchanged")).not.toBeInTheDocument();
+
+    // Filter to only new failures.
+    await chooseOption(user, screen.getByLabelText("Change type"), "NEW_FAILURE");
+    expect(screen.getByText("statement.regression")).toBeVisible();
+    expect(screen.queryByText("connection.fixed")).not.toBeInTheDocument();
+
+    // Open side-by-side detail dialog.
+    await user.click(screen.getByRole("button", { name: "View details" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Expected update count 1 but got 0")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Swap baseline and candidate.
+    await user.click(screen.getByRole("button", { name: "Swap baseline and candidate" }));
+    await waitFor(() => {
+      const compareCalls = api.mock.calls.filter(([u]) => String(u).includes("/api/runs/compare"));
+      expect(String(compareCalls.at(-1)![0])).toContain("baselineId=run-cand&candidateId=run-base");
+    });
+  });
+
+  it("warns when choosing the same run for baseline and candidate", async () => {
+    mockApi((url) => {
+      if (url.pathname === "/api/runs") return json(page([baselineRun, candidateRun]));
+      return undefined;
+    });
+    renderPage("/runs/compare?baseline=run-base&candidate=run-base");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Choose two different runs to compare.",
+    );
+  });
+
+  it("sends debounced search query on runs list and provides copy buttons in FailureDetail", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const failedCase: CaseResult = {
+      id: "case-1",
+      scenarioId: "statement.batch",
+      moduleId: "statement",
+      displayName: "Batch execution",
+      status: "FAILED",
+      durationMs: 42,
+      message: "Batch failed",
+      stackTrace: "java.sql.SQLException: Batch failed\n\tat test.Main(Main.java:10)",
+      startedAt: "2026-04-12T00:00:00Z",
+      finishedAt: "2026-04-12T00:00:01Z",
+      executionEvidence: { conclusion: "CONTRACT_VIOLATION", phase: "EXECUTION" },
+    };
+    const api = mockApi((url) => {
+      if (url.pathname === "/api/runs/run-1/results") return json(page([failedCase]));
+      return undefined;
+    });
+
+    renderPage("/runs");
+    const searchBox = await screen.findByRole("searchbox");
+    await user.type(searchBox, "postgres");
+    await waitFor(() => {
+      expect(api.mock.calls.some(([u]) => String(u).includes("q=postgres"))).toBe(true);
+    });
+
+    renderPage("/runs/run-1");
+    await user.click(await screen.findByRole("tab", { name: "Test cases" }));
+    await user.click(await screen.findByRole("button", { name: "View details" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Copy Stack trace" }));
+    expect(writeText).toHaveBeenCalledWith(failedCase.stackTrace);
+    await user.click(within(dialog).getByRole("button", { name: "Copy Raw evidence" }));
+    expect(writeText).toHaveBeenCalledWith(JSON.stringify(failedCase.executionEvidence, null, 2));
+  });
+});

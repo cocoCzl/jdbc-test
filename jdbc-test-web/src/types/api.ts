@@ -275,10 +275,65 @@ export interface RunReport {
   summary: Run;
   failures: CaseResult[];
 }
+export type RunComparisonChangeType =
+  | "NEW_FAILURE"
+  | "STILL_FAILING"
+  | "FIXED"
+  | "CHANGED"
+  | "ADDED"
+  | "REMOVED"
+  | "UNCHANGED";
+export interface RunComparisonEnvironment {
+  sameConnection: boolean;
+  sameAdapter: boolean;
+  sameDialect: boolean;
+  sameDriver: boolean;
+  sameDriverVersion: boolean;
+  sameProfile: boolean;
+  sameSelection: boolean;
+}
+export interface RunComparisonSummary {
+  totalScenarios: number;
+  newFailures: number;
+  fixed: number;
+  stillFailing: number;
+  changed: number;
+  added: number;
+  removed: number;
+  unchanged: number;
+  baselinePassed: number;
+  candidatePassed: number;
+  passedDelta: number;
+  baselineDurationMs: number | null;
+  candidateDurationMs: number | null;
+  durationDeltaMs: number | null;
+}
+export interface RunComparisonCaseDiff {
+  scenarioId: string;
+  moduleId: string;
+  displayName: string;
+  changeType: RunComparisonChangeType;
+  baselineStatus: ResultStatus | null;
+  candidateStatus: ResultStatus | null;
+  baselineConclusion: string | null;
+  candidateConclusion: string | null;
+  baselineDurationMs: number | null;
+  candidateDurationMs: number | null;
+  baselineMessage: string | null;
+  candidateMessage: string | null;
+}
+export interface RunComparison {
+  baseline: Run;
+  candidate: Run;
+  environment: RunComparisonEnvironment;
+  summary: RunComparisonSummary;
+  items: RunComparisonCaseDiff[];
+}
 export interface PageParams {
   page?: number;
   size?: number;
   sort?: string;
+  q?: string;
 }
 export interface ConnectionParams extends PageParams {
   adapterId?: string;

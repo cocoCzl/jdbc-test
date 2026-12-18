@@ -21,6 +21,8 @@ import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { ResourceAction } from "@/components/resource-action";
 import { Dialog } from "@/components/ui/dialog";
 import { DataTable, Pagination } from "@/components/data-table";
+import { SearchInput } from "@/components/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   EmptyState,
   ErrorState,
@@ -37,6 +39,8 @@ export default function Connections() {
   useTranslation();
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState("createdAt,desc");
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [deleting, setDeleting] = useState<Connection | null>(null);
   const [testing, setTesting] = useState<Connection | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -49,7 +53,7 @@ export default function Connections() {
   const [probe, setProbe] = useState<Probe | null>(null);
   const [error, setError] = useState<string | Error | null>(null);
   const client = useQueryClient();
-  const params = { page, size: 20, sort };
+  const params = { page, size: 20, sort, q: debouncedSearch || undefined };
   const query = useQuery({
     queryKey: connectionsKeys.list(params),
     queryFn: ({ signal }) => connectionsApi.list(params, signal),
@@ -188,6 +192,15 @@ export default function Connections() {
           <Button asChild><Link to="/connections/new"><Plus />{t("ui.addConnection")}</Link></Button>
         </div>
         <div className="run-history-toolbar">
+          <SearchInput
+            value={search}
+            onChange={(value) => {
+              setSearch(value);
+              setPage(0);
+            }}
+            placeholder={t("search.connectionsPlaceholder")}
+            label={t("search.connectionsPlaceholder")}
+          />
           <label>
           {t("ui.sortBy")}<Select
             aria-label={t("ui.sortConnections")}
@@ -217,12 +230,18 @@ export default function Connections() {
             className="run-table resource-table resource-table--connections"
             empty={
               <EmptyState
-                title={t("ui.noDatabaseConnectionsYet")}
-                description={t("ui.addATargetConnectionToStartTesting")}
+                title={debouncedSearch ? t("search.noMatchingConnections") : t("ui.noDatabaseConnectionsYet")}
+                description={debouncedSearch ? t("search.noMatchingConnectionsHint") : t("ui.addATargetConnectionToStartTesting")}
                 action={
-                  <Button asChild variant="outline">
-                    <Link to="/connections/new">{t("ui.addConnection")}</Link>
-                  </Button>
+                  debouncedSearch ? (
+                    <Button variant="outline" onClick={() => { setSearch(""); setPage(0); }}>
+                      {t("search.clear")}
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline">
+                      <Link to="/connections/new">{t("ui.addConnection")}</Link>
+                    </Button>
+                  )
                 }
               />
             }

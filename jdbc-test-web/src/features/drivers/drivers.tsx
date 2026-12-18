@@ -19,6 +19,8 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { ResourceAction } from "@/components/resource-action";
 import { DataTable, Pagination } from "@/components/data-table";
+import { SearchInput } from "@/components/search-input";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   EmptyState,
   ErrorState,
@@ -32,9 +34,11 @@ export default function Drivers() {
   useTranslation();
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState("createdAt,desc");
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [deleting, setDeleting] = useState<Driver | null>(null);
   const client = useQueryClient();
-  const params = { page, size: 20, sort };
+  const params = { page, size: 20, sort, q: debouncedSearch || undefined };
   const query = useQuery({
     queryKey: driversKeys.list(params),
     queryFn: ({ signal }) => driversApi.list(params, signal),
@@ -143,6 +147,15 @@ export default function Drivers() {
           <Button asChild><Link to="/drivers/new"><Plus />{t("ui.addDriver")}</Link></Button>
         </div>
         <div className="run-history-toolbar">
+          <SearchInput
+            value={search}
+            onChange={(value) => {
+              setSearch(value);
+              setPage(0);
+            }}
+            placeholder={t("search.driversPlaceholder")}
+            label={t("search.driversPlaceholder")}
+          />
           <label>
           {t("ui.sortBy")}<Select
             aria-label={t("ui.sortDrivers")}
@@ -172,12 +185,18 @@ export default function Drivers() {
             className="run-table resource-table resource-table--drivers"
             empty={
               <EmptyState
-                title={t("ui.noJDBCDriversYet")}
-                description={t("ui.uploadADriverPackageToGetStarted")}
+                title={debouncedSearch ? t("search.noMatchingDrivers") : t("ui.noJDBCDriversYet")}
+                description={debouncedSearch ? t("search.noMatchingDriversHint") : t("ui.uploadADriverPackageToGetStarted")}
                 action={
-                  <Button asChild variant="outline">
-                    <Link to="/drivers/new">{t("ui.uploadYourFirstDriver")}</Link>
-                  </Button>
+                  debouncedSearch ? (
+                    <Button variant="outline" onClick={() => { setSearch(""); setPage(0); }}>
+                      {t("search.clear")}
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline">
+                      <Link to="/drivers/new">{t("ui.uploadYourFirstDriver")}</Link>
+                    </Button>
+                  )
                 }
               />
             }

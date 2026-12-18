@@ -12,6 +12,7 @@ const DriverForm = lazy(() => import("@/features/drivers/driver-form"));
 const DriverDetail = lazy(() => import("@/features/drivers/driver-detail"));
 const ConnectionForm = lazy(() => import("@/features/connections/connection-form"));
 const NewRun = lazy(() => import("@/features/runs/new-run"));
+const RunCompare = lazy(() => import("@/features/runs/run-compare"));
 const RunDetail = lazy(() => import("@/features/runs/run-detail"));
 
 export const routes = [
@@ -33,6 +34,7 @@ export const routes = [
           { path: "connections/:id", element: <ConnectionForm /> },
           { path: "runs", element: <Runs /> },
           { path: "runs/new", element: <NewRun /> },
+          { path: "runs/compare", element: <RunCompare /> },
           { path: "runs/:id", element: <RunDetail /> },
           {
             path: "*",
