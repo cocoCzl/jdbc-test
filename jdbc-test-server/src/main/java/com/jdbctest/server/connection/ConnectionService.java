@@ -10,6 +10,7 @@ import com.jdbctest.server.driver.WorkerProcessRunner;
 import com.jdbctest.server.run.TestRunRepository;
 import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
+import com.jdbctest.server.web.PageRequests;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -17,8 +18,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -96,25 +95,13 @@ final class ConnectionService {
     }
 
     ConnectionPageResponse list(int page, int size, String sort, String adapterId) {
-        if (page < 0 || size < 1 || size > 100) {
-            throw invalid("Invalid pagination parameters");
-        }
-        String[] parts = sort == null ? new String[] {"createdAt", "desc"} : sort.split(",", -1);
-        if (parts.length != 2 || !SORT_FIELDS.contains(parts[0])) {
-            throw invalid("Unsupported sort field");
-        }
-        Sort.Direction direction;
-        try {
-            direction = Sort.Direction.fromString(parts[1]);
-        } catch (IllegalArgumentException exception) {
-            throw invalid("Invalid sort direction");
-        }
+        var pageable = PageRequests.parse(page, size, sort, SORT_FIELDS,
+            "createdAt,desc", this::invalid);
         String filter = adapterId == null || adapterId.isBlank() ? null : adapterId.trim();
         if (filter != null && filter.length() > 100) {
             throw invalid("Invalid adapter filter");
         }
         return transactions.execute(status -> {
-            var pageable = PageRequest.of(page, size, Sort.by(direction, parts[0]));
             var result = filter == null ? connections.findAll(pageable)
                 : connections.findByAdapterId(filter, pageable);
             return new ConnectionPageResponse(

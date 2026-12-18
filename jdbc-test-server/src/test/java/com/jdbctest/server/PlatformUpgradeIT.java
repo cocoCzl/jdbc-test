@@ -131,7 +131,7 @@ class PlatformUpgradeIT {
     @Test
     void populatedV4PreservesCredentialsArtifactsAndLegacySemantics() throws Exception {
         var mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        assertEquals("15",
+        assertEquals("16",
             sql.queryForObject("select max(version::integer)::text from flyway_schema_history where success",
                 String.class));
         var connection = connections.findById(CONNECTION).orElseThrow();

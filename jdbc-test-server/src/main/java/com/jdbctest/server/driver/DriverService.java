@@ -2,6 +2,7 @@ package com.jdbctest.server.driver;
 
 import com.jdbctest.server.connection.DatabaseConnectionProfileRepository;
 import com.jdbctest.server.run.TestRunRepository;
+import com.jdbctest.server.web.PageRequests;
 import java.io.IOException;
 import java.util.List;
 import java.util.Set;
@@ -9,8 +10,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -99,23 +98,9 @@ final class DriverService {
     }
 
     DriverPageResponse list(int page, int size, String sort) {
-        if (page < 0 || size < 1 || size > 100) {
-            throw new DriverException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Invalid pagination parameters");
-        }
-        String[] parts = sort == null ? new String[] {"createdAt", "desc"} : sort.split(",", -1);
-        if (parts.length != 2 || !SORT_FIELDS.contains(parts[0])) {
-            throw new DriverException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Unsupported sort field");
-        }
-        Sort.Direction direction;
-        try {
-            direction = Sort.Direction.fromString(parts[1]);
-        } catch (IllegalArgumentException exception) {
-            throw new DriverException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Invalid sort direction");
-        }
-        var result = packages.findAll(PageRequest.of(page, size, Sort.by(direction, parts[0])));
+        var pageable = PageRequests.parse(page, size, sort, SORT_FIELDS, "createdAt,desc",
+            message -> new DriverException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message));
+        var result = packages.findAll(pageable);
         if (result.isEmpty()) {
             return new DriverPageResponse(List.of(), result.getNumber(), result.getSize(),
                 result.getTotalElements(), result.getTotalPages());

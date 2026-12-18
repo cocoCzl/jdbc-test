@@ -393,20 +393,8 @@ final class TestRunService {
 
     private static PageRequest page(int page, int size, String sort, Set<String> allowed,
         String defaultSort) {
-        if (page < 0 || size < 1 || size > 100) {
-            throw problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Invalid pagination parameters");
-        }
-        String[] parts = (sort == null ? defaultSort : sort).split(",", -1);
-        if (parts.length != 2 || !allowed.contains(parts[0])) {
-            throw problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Unsupported sort field");
-        }
-        try {
-            return PageRequest.of(page, size,
-                Sort.by(Sort.Direction.fromString(parts[1]), parts[0]));
-        } catch (IllegalArgumentException exception) {
-            throw problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Invalid sort direction");
-        }
+        return com.jdbctest.server.web.PageRequests.parse(page, size, sort, allowed, defaultSort,
+            message -> problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", message));
     }
 
     private List<String> moduleIds(UUID runId) {
