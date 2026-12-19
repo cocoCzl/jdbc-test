@@ -70,7 +70,7 @@ class AdapterRuntimeTest(unittest.TestCase):
 
 
     def test_release_files_are_allowlisted_and_patch_versioned(self):
-        self.assertEqual("1.2.1", project_version())
+        self.assertEqual("1.2.2", project_version())
         included = {path.relative_to(PROJECT_ROOT).as_posix() for path in release_files()}
         self.assertTrue({"README.md", "README.en.md", "README.zh-CN.md"} <= included)
         self.assertIn("scripts/runner.py", included)

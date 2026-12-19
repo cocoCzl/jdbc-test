@@ -25,7 +25,7 @@ RUN --mount=type=cache,id=jdbc-test-maven,target=/root/.m2,sharing=locked \
     cp jdbc-test-worker/target/jdbc-test-worker-*-all.jar /artifacts/worker.jar
 
 FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24 AS runtime
-ARG VERSION=1.2.1-SNAPSHOT
+ARG VERSION=1.2.2-SNAPSHOT
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="jdbc-test" \
       org.opencontainers.image.version="$VERSION" \

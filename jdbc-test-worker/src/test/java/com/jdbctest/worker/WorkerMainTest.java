@@ -120,7 +120,7 @@ class WorkerMainTest {
 
     @Test
     void nonDriverClassIsRejected() {
-        Path workerJar = Path.of("target", "jdbc-test-worker-1.2.1-SNAPSHOT-all.jar");
+        Path workerJar = Path.of("target", "jdbc-test-worker-1.2.2-SNAPSHOT-all.jar");
         if (!workerJar.toFile().isFile()) {
             return;
         }

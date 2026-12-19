@@ -32,13 +32,13 @@ class DistributionTest(unittest.TestCase):
         self.source = self.root / "source"
         self.source.mkdir()
         (self.source / "pom.xml").write_text(
-            '<project xmlns="http://maven.apache.org/POM/4.0.0"><version>1.2.1-SNAPSHOT</version></project>',
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><version>1.2.2-SNAPSHOT</version></project>',
             encoding="utf-8",
         )
         for module, suffix in (("server", "exec"), ("worker", "all")):
             target = self.source / f"jdbc-test-{module}" / "target"
             target.mkdir(parents=True)
-            (target / f"jdbc-test-{module}-1.2.1-SNAPSHOT-{suffix}.jar").write_bytes(b"fixture-jar")
+            (target / f"jdbc-test-{module}-1.2.2-SNAPSHOT-{suffix}.jar").write_bytes(b"fixture-jar")
         web = self.source / "jdbc-test-web" / "dist"
         (web / "assets").mkdir(parents=True)
         (web / "index.html").write_text('<div id="root"></div>', encoding="utf-8")

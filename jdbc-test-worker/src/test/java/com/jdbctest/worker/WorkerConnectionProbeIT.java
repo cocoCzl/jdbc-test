@@ -23,7 +23,7 @@ class WorkerConnectionProbeIT {
             Assumptions.abort("Docker/Testcontainers unavailable: " + unavailable.getMessage());
         }
         try (database) {
-            Path worker = Path.of("target", "jdbc-test-worker-1.2.1-SNAPSHOT-all.jar")
+            Path worker = Path.of("target", "jdbc-test-worker-1.2.2-SNAPSHOT-all.jar")
                 .toAbsolutePath();
             Path driver = Path.of(
                 org.postgresql.Driver.class.getProtectionDomain().getCodeSource().getLocation()

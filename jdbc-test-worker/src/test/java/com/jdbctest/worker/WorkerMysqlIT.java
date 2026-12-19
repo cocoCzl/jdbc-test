@@ -51,7 +51,7 @@ class WorkerMysqlIT {
             request.put("destructiveConsent", true);
             request.put("capabilities", AdapterExecutionConfig.load("mysql").capabilities());
             var process = new ProcessBuilder("java", "-jar",
-                Path.of("target/jdbc-test-worker-1.2.1-SNAPSHOT-all.jar").toAbsolutePath()
+                Path.of("target/jdbc-test-worker-1.2.2-SNAPSHOT-all.jar").toAbsolutePath()
                     .toString())
                 .redirectOutput(workspace.resolve("events.jsonl").toFile())
                 .redirectError(workspace.resolve("diagnostics.log").toFile()).start();

@@ -77,7 +77,7 @@ class RunPostgresIT {
         registry.add("jdbc-test.storage.data-directory", DATA::toString);
         registry.add("jdbc-test.worker.executable",
             () -> Path.of("..", "jdbc-test-worker", "target",
-                    "jdbc-test-worker-1.2.1-SNAPSHOT-all.jar")
+                    "jdbc-test-worker-1.2.2-SNAPSHOT-all.jar")
                 .toAbsolutePath().toString());
         registry.add("jdbc-test.execution.run-timeout", () -> "120s");
     }

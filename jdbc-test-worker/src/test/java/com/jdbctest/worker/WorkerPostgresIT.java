@@ -23,7 +23,7 @@ class WorkerPostgresIT {
             Assumptions.abort("Docker/Testcontainers unavailable: " + unavailable.getMessage());
         }
         try (database) {
-            Path artifact = Path.of("target", "jdbc-test-worker-1.2.1-SNAPSHOT-all.jar")
+            Path artifact = Path.of("target", "jdbc-test-worker-1.2.2-SNAPSHOT-all.jar")
                 .toAbsolutePath();
             Path workspace = Files.createTempDirectory("jdbc-worker-e2e-");
             String password = database.getPassword();

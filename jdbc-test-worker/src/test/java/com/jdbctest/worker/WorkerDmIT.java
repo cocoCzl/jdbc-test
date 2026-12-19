@@ -44,7 +44,7 @@ class WorkerDmIT {
     private JsonNode command(String mode, Map<String, ?> request, String password) throws Exception {
         var mapper = new ObjectMapper();
         Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java")
-            .toString(), "-jar", Path.of("target", "jdbc-test-worker-1.2.1-SNAPSHOT-all.jar")
+            .toString(), "-jar", Path.of("target", "jdbc-test-worker-1.2.2-SNAPSHOT-all.jar")
             .toAbsolutePath().toString(), mode).start();
         try {
             process.getOutputStream().write(mapper.writeValueAsBytes(request));

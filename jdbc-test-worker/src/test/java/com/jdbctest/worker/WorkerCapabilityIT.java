@@ -66,7 +66,7 @@ class WorkerCapabilityIT {
                 Path out = workspace.resolve("events.jsonl"), err = workspace.resolve(
                     "diagnostics.log");
                 var process = new ProcessBuilder("java", "-jar",
-                    Path.of("target/jdbc-test-worker-1.2.1-SNAPSHOT-all.jar").toAbsolutePath()
+                    Path.of("target/jdbc-test-worker-1.2.2-SNAPSHOT-all.jar").toAbsolutePath()
                         .toString()).redirectOutput(out.toFile()).redirectError(err.toFile())
                     .start();
                 process.getOutputStream().write(new ObjectMapper().writeValueAsBytes(request));

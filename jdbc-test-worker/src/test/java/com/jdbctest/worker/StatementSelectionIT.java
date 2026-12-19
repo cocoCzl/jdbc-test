@@ -80,7 +80,7 @@ class StatementSelectionIT {
                 request.put("workspace", runDirectory.toString());
                 request.put("timeoutMs", 60000);
                 var process = new ProcessBuilder("java", "-jar",
-                    Path.of("target/jdbc-test-worker-1.2.1-SNAPSHOT-all.jar").toAbsolutePath()
+                    Path.of("target/jdbc-test-worker-1.2.2-SNAPSHOT-all.jar").toAbsolutePath()
                         .toString())
                     .redirectOutput(runDirectory.resolve("events.jsonl").toFile())
                     .redirectError(runDirectory.resolve("diagnostics.log").toFile()).start();
