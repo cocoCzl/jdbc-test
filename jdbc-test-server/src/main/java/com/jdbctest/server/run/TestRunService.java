@@ -11,6 +11,7 @@ import com.jdbctest.server.driver.JdbcDriverPackageRepository;
 import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
 import com.jdbctest.server.web.SearchQueries;
+import com.jdbctest.server.web.Transactions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,6 +49,7 @@ final class TestRunService {
     private final CredentialEncryptionService encryption;
     private final RunCatalogService catalog;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate readOnlyTransactions;
     private final TestRunScheduler scheduler;
     private final ExecutionProperties executionProperties;
     private final AdapterService adapters;
@@ -76,6 +78,7 @@ final class TestRunService {
         this.encryption = encryption;
         this.catalog = catalog;
         this.transactions = transactions;
+        this.readOnlyTransactions = Transactions.readOnly(transactions);
         this.scheduler = scheduler;
         this.executionProperties = executionProperties;
     }
@@ -94,7 +97,7 @@ final class TestRunService {
             throw problem(HttpStatus.UNPROCESSABLE_CONTENT, "INVALID_BUDGET",
                 "Budget must be between 60 and 7200 seconds");
         }
-        transactions.executeWithoutResult(tx -> {
+        readOnlyTransactions.executeWithoutResult(tx -> {
             var connection = connections.findById(request.connectionId()).orElseThrow(
                 () -> problem(HttpStatus.NOT_FOUND, "CONNECTION_NOT_FOUND",
                     "Connection was not found"));
@@ -269,7 +272,7 @@ final class TestRunService {
     }
 
     TestRunResponse get(UUID id) {
-        return transactions.execute(status -> response(requiredRun(id)));
+        return readOnlyTransactions.execute(status -> response(requiredRun(id)));
     }
 
     org.springframework.web.servlet.mvc.method.annotation.SseEmitter subscribe(UUID id,
@@ -303,7 +306,7 @@ final class TestRunService {
         var primary = page(page, size, sort, RUN_SORTS, "createdAt,desc");
         var pageable = primary.withSort(primary.getSort().and(Sort.by("id")));
         String normalizedQuery = SearchQueries.normalize(queryText);
-        return transactions.execute(tx -> {
+        return readOnlyTransactions.execute(tx -> {
             org.springframework.data.jpa.domain.Specification<TestRunEntity> filter =
                 statusGroup != null
                     ? groupFilter(statusGroup) : (root, query, builder) -> status == null
@@ -354,7 +357,7 @@ final class TestRunService {
         var pageable = primary.withSort(primary.getSort().and(Sort.by("scenarioId")));
         String module = moduleId == null || moduleId.isBlank() ? null : moduleId;
         String normalizedQuery = SearchQueries.normalize(queryText);
-        return transactions.execute(tx -> {
+        return readOnlyTransactions.execute(tx -> {
             if (!runs.existsById(runId)) {
                 throw problem(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Test run was not found");
             }
@@ -395,7 +398,7 @@ final class TestRunService {
     }
 
     RunReportResponse report(UUID id) {
-        return transactions.execute(tx -> {
+        return readOnlyTransactions.execute(tx -> {
             TestRunEntity run = requiredRun(id);
             if (!TestRunStateTransitions.terminal(run.getStatus())) {
                 throw problem(HttpStatus.CONFLICT, "RUN_NOT_FINISHED", "Run has not finished");
@@ -709,7 +712,7 @@ final class TestRunService {
     }
 
     java.util.Map<String, Object> evidenceReport(UUID id) {
-        return transactions.execute(tx -> {
+        return readOnlyTransactions.execute(tx -> {
             TestRunEntity run = requiredRun(id);
             if (!Integer.valueOf(2).equals(run.getEvidenceVersion())) {
                 return null;

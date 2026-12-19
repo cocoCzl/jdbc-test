@@ -8,6 +8,9 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
@@ -20,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 final class TestRunScheduler {
 
+    private static final Logger LOG = LoggerFactory.getLogger(TestRunScheduler.class);
     private final ThreadPoolExecutor queue;
     private final TestRunExecutor executor;
     private final TestRunRepository runs;
@@ -27,6 +31,7 @@ final class TestRunScheduler {
     private final TransactionTemplate transactions;
     private final RunEventPublisher events;
     private final TestRunSelectedScenarioRepository selected;
+    private final ReentrantLock lifecycleLock = new ReentrantLock();
     private volatile boolean accepting = true;
 
     TestRunScheduler(ExecutionProperties properties, TestRunExecutor executor,
@@ -52,18 +57,23 @@ final class TestRunScheduler {
         this.selected = selected;
     }
 
-    synchronized void enqueue(UUID runId) {
-        if (!accepting) {
-            rejectQueuedRun(runId, "SERVER_SHUTTING_DOWN");
-            throw new RunException(HttpStatus.SERVICE_UNAVAILABLE, "SERVER_SHUTTING_DOWN",
-                "Server is shutting down");
-        }
+    void enqueue(UUID runId) {
+        lifecycleLock.lock();
         try {
-            queue.execute(new QueuedRun(runId));
-        } catch (RejectedExecutionException exception) {
-            rejectQueuedRun(runId, "RUN_QUEUE_FULL");
-            throw new RunException(HttpStatus.SERVICE_UNAVAILABLE, "RUN_QUEUE_FULL",
-                "Run queue is full; the unstarted run was interrupted. Retry later");
+            if (!accepting) {
+                rejectQueuedRun(runId, "SERVER_SHUTTING_DOWN");
+                throw new RunException(HttpStatus.SERVICE_UNAVAILABLE, "SERVER_SHUTTING_DOWN",
+                    "Server is shutting down");
+            }
+            try {
+                queue.execute(new QueuedRun(runId));
+            } catch (RejectedExecutionException exception) {
+                rejectQueuedRun(runId, "RUN_QUEUE_FULL");
+                throw new RunException(HttpStatus.SERVICE_UNAVAILABLE, "RUN_QUEUE_FULL",
+                    "Run queue is full; the unstarted run was interrupted. Retry later");
+            }
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 
@@ -130,40 +140,43 @@ final class TestRunScheduler {
     }
 
     @EventListener(ContextClosedEvent.class)
-    synchronized void shutdown() {
-        if (!accepting) {
-            return;
-        }
-        accepting = false;
+    void shutdown() {
+        lifecycleLock.lock();
         try {
-            List<UUID> interrupted = transactions.execute(
-                tx -> runs.findIdsByStatusIn(List.of(TestRunStatus.QUEUED,
-                        TestRunStatus.PREPARING, TestRunStatus.PROBING, TestRunStatus.RUNNING,
-                        TestRunStatus.GENERATING_REPORT))
-                    .stream().map(id -> {
-                        TestRunEntity run = runs.findForUpdate(id).orElseThrow();
-                        if (TestRunStateTransitions.terminal(run.getStatus())) {
-                            return null;
-                        }
-                        run.setStatus(TestRunStatus.INTERRUPTED);
-                        run.markFinished();
-                        run.setFailureReason("SERVER_SHUTDOWN");
-                        credentials.deleteById(run.getId());
-                        events.publish(run, "run.status", terminalPayload(run));
-                        events.complete(id);
-                        return run.getId();
-                    }).filter(java.util.Objects::nonNull).toList());
-        } finally {
-            executor.interruptAll();
-            queue.shutdownNow();
-            try {
-                if (!queue.awaitTermination(30, TimeUnit.SECONDS)) {
-                    org.slf4j.LoggerFactory.getLogger(TestRunScheduler.class)
-                        .warn("Run dispatcher did not stop within shutdown grace period");
-                }
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
+            if (!accepting) {
+                return;
             }
+            accepting = false;
+            try {
+                transactions.executeWithoutResult(
+                    tx -> runs.findIdsByStatusIn(List.of(TestRunStatus.QUEUED,
+                            TestRunStatus.PREPARING, TestRunStatus.PROBING, TestRunStatus.RUNNING,
+                            TestRunStatus.GENERATING_REPORT))
+                        .forEach(id -> {
+                            TestRunEntity run = runs.findForUpdate(id).orElseThrow();
+                            if (TestRunStateTransitions.terminal(run.getStatus())) {
+                                return;
+                            }
+                            run.setStatus(TestRunStatus.INTERRUPTED);
+                            run.markFinished();
+                            run.setFailureReason("SERVER_SHUTDOWN");
+                            credentials.deleteById(run.getId());
+                            events.publish(run, "run.status", terminalPayload(run));
+                            events.complete(id);
+                        }));
+            } finally {
+                executor.interruptAll();
+                queue.shutdownNow();
+                try {
+                    if (!queue.awaitTermination(30, TimeUnit.SECONDS)) {
+                        LOG.warn("Run dispatcher did not stop within shutdown grace period");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        } finally {
+            lifecycleLock.unlock();
         }
     }
 }

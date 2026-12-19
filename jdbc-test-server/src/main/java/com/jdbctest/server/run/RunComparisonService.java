@@ -1,6 +1,7 @@
 package com.jdbctest.server.run;
 
 import com.jdbctest.server.security.JdbcUrlSanitizer;
+import com.jdbctest.server.web.Transactions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -19,13 +20,13 @@ final class RunComparisonService {
 
     private final TestRunService runs;
     private final TestCaseResultRepository results;
-    private final TransactionTemplate transactions;
+    private final TransactionTemplate readOnlyTransactions;
 
     RunComparisonService(TestRunService runs, TestCaseResultRepository results,
         TransactionTemplate transactions) {
         this.runs = runs;
         this.results = results;
-        this.transactions = transactions;
+        this.readOnlyTransactions = Transactions.readOnly(transactions);
     }
 
     RunComparisonResponse compare(UUID baselineId, UUID candidateId) {
@@ -37,7 +38,7 @@ final class RunComparisonService {
             throw new RunException(HttpStatus.BAD_REQUEST, "RUN_COMPARE_SAME_RUN",
                 "Select two different runs to compare");
         }
-        return transactions.execute(tx -> {
+        return readOnlyTransactions.execute(tx -> {
             TestRunEntity baselineEntity = runs.requiredRun(baselineId);
             TestRunEntity candidateEntity = runs.requiredRun(candidateId);
             if (!TestRunStateTransitions.terminal(baselineEntity.getStatus())

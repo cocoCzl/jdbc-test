@@ -12,6 +12,7 @@ import com.jdbctest.server.security.CredentialEncryptionService;
 import com.jdbctest.server.security.JdbcUrlSanitizer;
 import com.jdbctest.server.web.PageRequests;
 import com.jdbctest.server.web.SearchQueries;
+import com.jdbctest.server.web.Transactions;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,6 +41,7 @@ final class ConnectionService {
     private final DriverWorkerProperties properties;
     private final ObjectMapper mapper;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate readOnlyTransactions;
     private final AdapterService adapters;
 
     ConnectionService(DatabaseConnectionProfileRepository connections,
@@ -59,6 +61,7 @@ final class ConnectionService {
         this.properties = properties;
         this.mapper = mapper;
         this.transactions = transactions;
+        this.readOnlyTransactions = Transactions.readOnly(transactions);
     }
 
     ConnectionResponse create(CreateConnectionRequest request) {
@@ -89,7 +92,7 @@ final class ConnectionService {
     }
 
     ConnectionResponse get(UUID id) {
-        return transactions.execute(status -> response(requiredConnection(id)));
+        return readOnlyTransactions.execute(status -> response(requiredConnection(id)));
     }
 
     ConnectionPageResponse list(int page, int size, String sort) {
@@ -109,7 +112,7 @@ final class ConnectionService {
             throw invalid("Invalid adapter filter");
         }
         String normalizedQuery = SearchQueries.normalize(queryText);
-        return transactions.execute(status -> {
+        return readOnlyTransactions.execute(status -> {
             org.springframework.data.domain.Page<DatabaseConnectionProfileEntity> result;
             if (normalizedQuery != null) {
                 String pattern = SearchQueries.likePattern(normalizedQuery);
@@ -193,11 +196,11 @@ final class ConnectionService {
         Values values = values("draft", request.databaseType(), request.adapterId(),
             request.jdbcUrl(),
             request.username(), null, request.driverId());
-        DriverSnapshot driver = transactions.execute(
+        DriverSnapshot driver = readOnlyTransactions.execute(
             status -> driverSnapshot(requiredValidatedDriver(values.driverId())));
         String password = request.password();
         if (password == null && request.savedConnectionId() != null) {
-            password = transactions.execute(status -> encryption.decrypt(
+            password = readOnlyTransactions.execute(status -> encryption.decrypt(
                 requiredConnection(request.savedConnectionId()).getEncryptedPassword()));
         }
         if (password == null) {
@@ -208,7 +211,7 @@ final class ConnectionService {
     }
 
     ConnectionProbeResponse testSaved(UUID id, ConnectionTestRequest request) {
-        SavedSnapshot saved = transactions.execute(status -> {
+        SavedSnapshot saved = readOnlyTransactions.execute(status -> {
             DatabaseConnectionProfileEntity entity = requiredConnection(id);
             adapters.required(entity.getAdapterId());
             return new SavedSnapshot(entity.getJdbcUrl(), entity.getUsername(),
