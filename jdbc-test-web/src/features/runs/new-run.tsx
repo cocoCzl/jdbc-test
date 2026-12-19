@@ -45,6 +45,7 @@ export default function NewRun() {
   const [search] = useSearchParams();
   const presetId = search.get("connectionId");
   const fromRunId = search.get("fromRun");
+  const onlyFailed = search.get("onlyFailed") === "true";
   const [step, setStep] = useState(0);
   const [name, setName] = useState<string | null>(null);
   const [nameTime] = useState(() => new Date().toISOString());
@@ -64,6 +65,12 @@ export default function NewRun() {
     queryKey: runsKeys.detail(fromRunId ?? ""),
     queryFn: ({ signal }) => runsApi.get(fromRunId!, signal),
     enabled: !!fromRunId,
+    retry: false,
+  });
+  const sourceReport = useQuery({
+    queryKey: runsKeys.report(fromRunId ?? ""),
+    queryFn: ({ signal }) => runsApi.report(fromRunId!, signal),
+    enabled: !!fromRunId && onlyFailed,
     retry: false,
   });
   const adapters = useQuery({
@@ -99,8 +106,23 @@ export default function NewRun() {
     staleTime: 300_000,
   });
   const sourceRunData = sourceRun.data;
+  const reportFailures = sourceReport.data?.failures;
+  const failedScenarioIds = useMemo(() => {
+    if (!onlyFailed || !reportFailures?.length) return [];
+    const actionable = reportFailures
+      .filter((item) => item.executionEvidence?.conclusion !== "UNSUPPORTED_ALLOWED")
+      .map((item) => item.scenarioId);
+    const ids = actionable.length ? actionable : reportFailures.map((item) => item.scenarioId);
+    return [...new Set(ids)];
+  }, [onlyFailed, reportFailures]);
   const initialSelection = useMemo<InitialSelectionPreset | undefined>(() => {
     if (!fromRunId || !sourceRunData) return undefined;
+    if (onlyFailed) {
+      return {
+        key: `${sourceRunData.id}:failed:${chosen?.adapterId ?? ""}`,
+        scenarios: failedScenarioIds.length ? failedScenarioIds : undefined,
+      };
+    }
     const accountingScenarios = sourceRunData.accounting?.scenarios?.map((item) => item.scenarioId);
     const included = accountingScenarios?.length
       ? accountingScenarios
@@ -111,7 +133,7 @@ export default function NewRun() {
       scenarios: included?.length ? included : undefined,
       excluded: !included?.length && excluded?.length ? excluded : undefined,
     };
-  }, [fromRunId, sourceRunData, chosen?.adapterId]);
+  }, [fromRunId, sourceRunData, onlyFailed, failedScenarioIds, chosen?.adapterId]);
   const selection = useTestSelection(catalog.data, initialSelection);
   const selectedIds = useMemo(() => [...selection.selected], [selection.selected]);
   const selectionCount = selectedIds.length;
@@ -191,18 +213,25 @@ export default function NewRun() {
     connections.isPending ||
     (presetId && preset.isPending) ||
     (fromRunId && sourceRun.isPending) ||
+    (fromRunId && onlyFailed && sourceReport.isPending) ||
     (fromRunId && effectiveConnectionId && preset.isPending)
   )
     return <PendingPage title={t("ui.newTestRun")} />;
-  if (!connections.data || (presetId && preset.isError && !preset.data) || (fromRunId && sourceRun.isError && !sourceRun.data))
+  if (
+    !connections.data ||
+    (presetId && preset.isError && !preset.data) ||
+    (fromRunId && sourceRun.isError && !sourceRun.data) ||
+    (fromRunId && onlyFailed && sourceReport.isError && !sourceReport.data)
+  )
     return (
       <PendingPage title={t("ui.newTestRun")}
-        error={connections.error ?? preset.error ?? sourceRun.error}
+        error={connections.error ?? preset.error ?? sourceRun.error ?? sourceReport.error}
         retry={() => {
           void catalog.refetch();
           void connections.refetch();
           if (effectiveConnectionId) void preset.refetch();
           if (fromRunId) void sourceRun.refetch();
+          if (fromRunId && onlyFailed) void sourceReport.refetch();
         }}
       />
     );
@@ -224,7 +253,16 @@ export default function NewRun() {
       />
       {fromRunId && sourceRunData ? (
         <div role="status" className="mb-4 rounded-xl border border-primary/25 bg-accent/50 px-4 py-3 text-sm">
-          <p>{t("run.rerunBanner", { name: runTitle(sourceRunData) })}</p>
+          <p>
+            {onlyFailed
+              ? failedScenarioIds.length > 0
+                ? t("run.rerunFailedBanner", {
+                    count: failedScenarioIds.length,
+                    name: runTitle(sourceRunData),
+                  })
+                : t("run.rerunFailedNone", { name: runTitle(sourceRunData) })
+              : t("run.rerunBanner", { name: runTitle(sourceRunData) })}
+          </p>
           {!presetId && effectiveConnectionId && preset.isError && !connection ? (
             <p className="mt-1 text-xs text-warning">{t("run.rerunMissingConnection")}</p>
           ) : null}

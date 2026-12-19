@@ -94,6 +94,7 @@ export default function RunDetail() {
   const progress = run.totalCases > 0 && run.completedCases != null
     ? Math.min(100, (run.completedCases / run.totalCases) * 100) : null;
   const terminal = isTerminal(run.status);
+  const hasUnsuccessful = run.failed > 0 || (run.accounting?.aborted ?? 0) > 0;
   const secondary = [
     { id: "started", icon: Play, get label() { return t("accounting.started"); }, value: run.accounting?.started },
     { id: "aborted", icon: Ban, get label() { return t("ui.aborted"); }, value: run.accounting?.aborted },
@@ -180,17 +181,38 @@ export default function RunDetail() {
         </div> : null}
         {failureNote ? <div role="alert" className="mt-3 rounded-lg border p-3 text-sm">
           <p>{failureNote}</p>
-          {completedWithFailures(run) ? <Button variant="ghost" size="sm" className="mt-2 text-primary"
-            onClick={() => {
-              setResultsState((previous) => ({
-                ...previous,
-                page: 0,
-                status: run.failed > 0 ? "FAILED" : "ABORTED",
-              }));
-              setTab("cases");
-            }}>{t("record.viewUnsuccessful")}</Button> : null}
+          {completedWithFailures(run) || (terminal && hasUnsuccessful) ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {completedWithFailures(run) ? <Button variant="ghost" size="sm" className="text-primary"
+                onClick={() => {
+                  setResultsState((previous) => ({
+                    ...previous,
+                    page: 0,
+                    status: run.failed > 0 ? "FAILED" : "ABORTED",
+                  }));
+                  setTab("cases");
+                }}>{t("record.viewUnsuccessful")}</Button> : null}
+              {terminal && hasUnsuccessful ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to={`/runs/new?fromRun=${encodeURIComponent(run.id)}&onlyFailed=true`}>
+                    <RotateCcw aria-hidden="true" />
+                    {t("run.rerunFailed")}
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
           {run.executionIssues?.map((issue, index) => <p key={index} className="mt-2 break-words">{t("record.failureStage")}: {failurePhaseLabel(issue.phase)} · {String(issue.message ?? t("record.unknownCause"))}</p>)}
-        </div> : null}
+        </div> : terminal && hasUnsuccessful ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-3">
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/runs/new?fromRun=${encodeURIComponent(run.id)}&onlyFailed=true`}>
+                <RotateCcw aria-hidden="true" />
+                {t("run.rerunFailed")}
+              </Link>
+            </Button>
+          </div>
+        ) : null}
       </Card>
       {run.cleanupEvidence && (run.cleanupEvidence.status === "FAILED" || !!run.cleanupEvidence.retainedObjects?.length) ? <CleanupEvidence evidence={run.cleanupEvidence} /> : null}
       <Tabs value={tab} onValueChange={setTab}>

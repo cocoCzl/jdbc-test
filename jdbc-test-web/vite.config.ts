@@ -12,6 +12,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("/src/i18n/") && id.endsWith(".json")) return "app-locales";
           if (!id.includes("node_modules")) return undefined;
           if (id.includes("/echarts/") || id.includes("/zrender/")) return "vendor-echarts";
           if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/react-router") || id.includes("/scheduler/")) return "vendor-react";

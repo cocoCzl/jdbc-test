@@ -271,4 +271,81 @@ describe("Run comparison, search, and failure copy actions", () => {
     expect(await screen.findByText("1 scenario selected")).toBeVisible();
     expect(screen.getByRole("spinbutton")).toHaveValue(900);
   });
+
+  it("prefills only failed/aborted scenarios when re-running failed cases only", async () => {
+    const user = userEvent.setup();
+    const sourceRun: Run = {
+      ...finishedRun,
+      id: "run-source",
+      name: "Failed PG Run",
+      failed: 2,
+      connection: { ...finishedRun.connection, id: "connection-1" },
+    };
+    const failures: CaseResult[] = [
+      {
+        id: "fail-1",
+        scenarioId: "statement.case_0",
+        moduleId: "statement",
+        displayName: "Statement case 0",
+        status: "FAILED",
+        durationMs: 25,
+        message: "Assertion failed",
+        stackTrace: null,
+        startedAt: "2026-04-12T00:00:00Z",
+        finishedAt: "2026-04-12T00:00:01Z",
+        executionEvidence: { conclusion: "CONTRACT_VIOLATION" },
+      },
+      {
+        id: "fail-2",
+        scenarioId: "connection.case_1",
+        moduleId: "connection",
+        displayName: "Connection case 1",
+        status: "ABORTED",
+        durationMs: 12,
+        message: "Aborted",
+        stackTrace: null,
+        startedAt: "2026-04-12T00:00:00Z",
+        finishedAt: "2026-04-12T00:00:01Z",
+      },
+    ];
+    mockApi((url) => {
+      if (url.pathname === "/api/runs/run-source") return json(sourceRun);
+      if (url.pathname === "/api/runs/run-source/report") {
+        return json({ summary: sourceRun, failures });
+      }
+      return undefined;
+    });
+    renderPage("/runs/new?fromRun=run-source&onlyFailed=true");
+    expect(await screen.findByText(/Prefilled 2 failed or aborted cases/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next: Choose driver" }));
+    await user.click(await screen.findByRole("button", { name: "Next: Select tests" }));
+    expect(await screen.findByText("2 scenarios selected")).toBeVisible();
+  });
+
+  it("links to re-run failed cases from RunDetail and RunCompare when failures exist", async () => {
+    const failedRun: Run = {
+      ...finishedRun,
+      id: "run-failed",
+      failed: 2,
+      passed: 18,
+    };
+    mockApi((url) => {
+      if (url.pathname === "/api/runs/run-failed") return json(failedRun);
+      if (url.pathname === "/api/runs") return json(page([baselineRun, candidateRun]));
+      if (url.pathname === "/api/runs/compare") return json(comparisonFixture);
+      return undefined;
+    });
+
+    const detailRender = renderPage("/runs/run-failed");
+    const detailLink = await screen.findByRole("link", { name: "Re-run failed cases" });
+    expect(detailLink).toHaveAttribute("href", "/runs/new?fromRun=run-failed&onlyFailed=true");
+    detailRender.unmount();
+
+    renderPage("/runs/compare?baseline=run-base&candidate=run-cand");
+    const compareLink = await screen.findByRole("link", { name: "Re-run failed cases" });
+    expect(compareLink).toHaveAttribute(
+      "href",
+      "/runs/new?fromRun=run-cand&onlyFailed=true",
+    );
+  });
 });

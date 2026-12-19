@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   GitCompareArrows,
+  RotateCcw,
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
@@ -332,6 +333,16 @@ export default function RunCompare() {
         action={
           comparison ? (
             <div className="flex flex-wrap items-center gap-2">
+              {comparison.summary.newFailures + comparison.summary.stillFailing > 0 ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link
+                    to={`/runs/new?fromRun=${encodeURIComponent(comparison.candidate.id)}&onlyFailed=true`}
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    {t("run.rerunFailed")}
+                  </Link>
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outline"

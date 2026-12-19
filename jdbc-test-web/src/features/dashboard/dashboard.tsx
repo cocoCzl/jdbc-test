@@ -2,7 +2,7 @@ import { Card } from "@/components/ui/card";
 import { t } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { CheckCheck, FlaskConical, Layers, Terminal } from "lucide-react";
@@ -33,19 +33,27 @@ export default function Dashboard() {
     queryFn: ({ signal }) => catalogApi.get(signal),
     staleTime: 300_000,
   });
-  const runColumns = getRunColumns({ compact: true });
-  const recent = runs.data?.items ?? [];
-  const outcomes = {
-    passed: knownSum(recent.map((run) => run.passed)),
-    failed: knownSum(recent.map((run) => run.failed)),
-    skipped: knownSum(recent.map((run) => run.skipped)),
-    aborted: knownSum(recent.map(abortedCount)),
-  };
+  const runColumns = useMemo(() => getRunColumns({ compact: true }), []);
+  const recentItems = runs.data?.items;
+  const recent = useMemo(() => recentItems ?? [], [recentItems]);
+  const outcomes = useMemo(
+    () => ({
+      passed: knownSum(recent.map((run) => run.passed)),
+      failed: knownSum(recent.map((run) => run.failed)),
+      skipped: knownSum(recent.map((run) => run.skipped)),
+      aborted: knownSum(recent.map(abortedCount)),
+    }),
+    [recent],
+  );
+  const recentCompletedTotal = useMemo(
+    () => knownSum(recent.map((run) => run.completedCases)),
+    [recent],
+  );
   return (
     <>
       <PageHeader
         title={t("ui.workspaceOverview")}
-        action={<Button asChild><Link to="/runs/new"><Plus />{t("ui.newRun")}</Link></Button>}
+        action={<Button asChild><Link to="/runs/new"><Plus aria-hidden="true" />{t("ui.newRun")}</Link></Button>}
         description={t("ui.recentExecutionsAndTheirRecordedJDBCResults")}
       />
       <section className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -53,7 +61,7 @@ export default function Dashboard() {
           label={t("ui.totalRuns")}
           value={runs.data ? formatNumber(runs.data.totalElements) : "—"}
           note={t("dashboard.allHistory")}
-          icon={<Terminal className="size-4" />}
+          icon={<Terminal className="size-4" aria-hidden="true" />}
         />
         <Metric
           tone="highlight"
@@ -62,26 +70,20 @@ export default function Dashboard() {
             catalog.data ? formatNumber(catalog.data.totalScenarioCount) : "—"
           }
           note={t("dashboard.catalog")}
-          icon={<FlaskConical className="size-4" />}
+          icon={<FlaskConical className="size-4" aria-hidden="true" />}
         />
         <Metric
           tone="cyan"
           label={t("ui.testModules")}
           value={catalog.data?.modules.length ?? "—"}
           note={t("dashboard.groups")}
-          icon={<Layers className="size-4" />}
+          icon={<Layers className="size-4" aria-hidden="true" />}
         />
         <Metric
           tone="success"
-          icon={<CheckCheck className="size-4" />}
+          icon={<CheckCheck className="size-4" aria-hidden="true" />}
           label={t("ui.recentCasesCompleted")}
-          value={
-            runs.data
-              ? formatNumber(
-                  knownSum(recent.map((run) => run.completedCases)),
-                )
-              : "—"
-          }
+          value={runs.data ? formatNumber(recentCompletedTotal) : "—"}
           note={t("dashboard.latest", {countText: plural(recent.length, "loaded run")}) + " · " + t("run.completedNote")}
         />
       </section>
