@@ -28,7 +28,7 @@ class QuerySummaryMigrationIT {
         var properties = new java.util.Properties();
         properties.setProperty("currentSchema", "empty_upgrade");
         source.setConnectionProperties(properties);
-        assertEquals("15", Flyway.configure().dataSource(source).load().migrate().targetSchemaVersion);
+        assertEquals("16", Flyway.configure().dataSource(source).load().migrate().targetSchemaVersion);
         assertEquals(0, new JdbcTemplate(source).queryForObject("select count(*) from test_run", Integer.class));
     }
 
