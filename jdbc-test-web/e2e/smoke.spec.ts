@@ -145,7 +145,9 @@ test("API-mocked browser flow: upload → connection → Custom Statement → re
     });
   await page.getByRole("button", { name: "Confirm upload" }).click();
   await page.getByRole("button", { name: "Check driver files" }).click();
-  await expect(page.getByText("Load check passed")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Load check passed", exact: true }),
+  ).toBeVisible();
   await page.goto("/connections/new");
   await page.getByLabel("Name", { exact: true }).fill("Test database");
   await chooseOption(page, page.getByLabel("Database type", { exact: true }), "postgresql");
