@@ -9,8 +9,9 @@ A test platform for validating JDBC driver interface behavior against real datab
 - Manage external JDBC drivers and dependency JARs; validate loading in an isolated Worker.
 - Configure target connections, separate credentials and authorized scope; probe connectivity and metadata.
 - Select standard JDBC scenarios (CORE / FULL / CUSTOM) and execute in a separate Worker JVM.
-- Follow progress, inspect individual results and cleanup evidence, and download JSON reports.
-- **CLI only:** driver A/B upgrade regression, baseline selection and comparison reports; see [regression](docs/internal-regression.md).
+- Follow live progress, inspect per-case results and cleanup evidence, copy stack traces or raw evidence, search lists by keyword, download JSON reports, and delete finished records.
+- Compare two finished runs in the Web UI with Markdown/JSON export and copy, and launch one-click **Re-run with same config** or **Re-run failed cases**.
+- **CLI only:** driver A/B upgrade regression, formal baseline selection and CI exit-code gating; see [regression](docs/internal-regression.md).
 
 ## Current built-in database adapters
 
@@ -83,6 +84,7 @@ On Windows use the corresponding `./jdbc-test.ps1 dev`, `build`, `docker --bundl
 4. **Read results:** inspect progress, individual JDBC conclusions and extra suite requirements; download the report.
 5. **Check cleanup:** review `cleanupEvidence` and retained/uncertain objects; establish ownership before manual removal.
 
+After upgrading a driver or fixing an environment issue, use **Re-run with same config**, **Re-run failed cases**, and **Compare runs** directly from run details or the comparison view.
 Follow the [Usage guide](docs/usage.md). Third-party target drivers are not distributed with the project.
 
 ## Results and key boundaries

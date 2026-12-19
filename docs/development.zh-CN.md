@@ -182,9 +182,9 @@ CLI `db.password_env` 逐字解析单个环境变量，未设置与空值不同�
 <a id="api"></a>
 ## API 与持久化契约
 
-资源 DTO 无统一成功信封。列表 `page/size` 默认20、最大100，返回
+资源 DTO 无统一成功信封。列表 `page/size` 默认20、最大100，支持可选 `q` 关键字过滤，返回
 `{items,page,size,totalElements,totalPages}`；错误为带稳定 code 的 RFC Problem Details。
-创建返回201/Location，删除204，历史引用保护返回409。
+创建返回201/Location，删除204，历史引用保护或删除活动任务（`RUN_STILL_ACTIVE`）返回409。
 
 | 路由 | 操作 |
 |---|---|
@@ -194,9 +194,10 @@ CLI `db.password_env` 逐字解析单个环境变量，未设置与空值不同�
 | `/api/connections`、`/api/connections/{id}` | 创建/列表、读取/PATCH/删除 |
 | `/api/connections/test`、`/api/connections/{id}/test` | POST 草稿/已保存连接探测 |
 | `/api/test-catalog` | GET profile、模块、当前数量 |
-| `/api/runs`、`/api/runs/{id}` | 创建/列表、读取快照/进度 |
+| `/api/runs`、`/api/runs/{id}` | 创建/列表（支持 `q` 搜索）、读取快照/进度、DELETE 删除终态运行及磁盘报告 |
+| `/api/runs/compare` | GET 对比两次终态运行（`baselineId` / `candidateId`）的逐用例差异与环境差异 |
 | `/api/runs/{id}/cancel`、`/api/runs/{id}/events` | POST 取消、GET SSE |
-| 任务下的 `/api/runs/{id}/results`、`/report`、`/report.json` | 结果、摘要/失败和 JSON 证据 |
+| 任务下的 `/api/runs/{id}/results`、`/report`、`/report.json` | 结果（支持状态/模块/`q` 搜索）、摘要/失败和 JSON 证据 |
 
 驱动上传含 multipart `metadata` 与重复 `files`，默认20制品、单个100MiB、总计250MiB。
 大小/SHA-256 和排序摘要构成的包指纹标识不可变二进制。`loadedArtifact` 记录实际定义类的 JAR
@@ -209,7 +210,7 @@ CLI `db.password_env` 逐字解析单个环境变量，未设置与空值不同�
 普通驱动验证仅加载类。被引用驱动/连接不能删除。
 
 任务入队冻结范围/授权、选择、适配执行声明和非秘密设置。可选 `name` 最多200字符，旧无名任务用显示回退。
-本地 FIFO 限制并发 Worker，锁保护终态/取消竞争。筛选组为 WAITING、IN_PROGRESS、COMPLETED、
+本地 FIFO 限制并发 Worker，`ReentrantLock` 与行锁保护入队、停机及终态/取消竞争（避免虚拟线程 pinning）。筛选组为 WAITING、IN_PROGRESS、COMPLETED、
 ABNORMAL、CANCELLED，不能同时指定精确 `status` 和 `statusGroup`；过滤及计数在分页前进行。
 结果的状态和模块筛选采用 AND，以稳定 ID 处理同序值。
 
@@ -250,7 +251,7 @@ SseEmitter 初始化前的内部暂存绕过有界队列；传输 handler 就绪
 ### 列表与历史证据查询
 
 运行列表通过闭合标量投影读取任务页和两组聚合，不加载完整任务/用例实体或逐项解释证据。
-列表 SQL 不选择 `execution_input`；V15 回填去掉逐场景元数据的 `execution_summary`，冻结配置时同步维护。
+列表 SQL 不选择 `execution_input`；V15 回填去掉逐场景元数据的 `execution_summary`，冻结配置时同步维护；V16 为常用排序与关联查询补充索引，纯查询服务路径使用只读事务以跳过 Hibernate 脏检查。
 `accounting.scenarios` 为空，
 列表 selectionSnapshot 仅含版本、目录数量和时间预算，逐场景信息保留在详情/报告。
 状态组在分页前用数据库条件和索引关联计数筛选，原始任务状态与执行判定保持分离。

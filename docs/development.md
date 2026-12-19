@@ -206,9 +206,10 @@ variable literally; unset differs from empty, and simultaneous literal/environme
 <a id="api"></a>
 ## API and persistence contracts
 
-Resource DTOs have no universal success envelope. Lists use bounded `page/size` (default 20, max 100)
-and `{items,page,size,totalElements,totalPages}`; errors are RFC Problem Details with a stable code.
-Creation returns 201/Location, deletion 204, protected historical references 409.
+Resource DTOs have no universal success envelope. Lists use bounded `page/size` (default 20, max 100),
+support optional `q` keyword filtering, and return `{items,page,size,totalElements,totalPages}`;
+errors are RFC Problem Details with a stable code. Creation returns 201/Location, deletion 204,
+and protected historical references or deleting an active run (`RUN_STILL_ACTIVE`) return 409.
 
 | Routes | Operations |
 |---|---|
@@ -218,9 +219,10 @@ Creation returns 201/Location, deletion 204, protected historical references 409
 | `/api/connections`, `/api/connections/{id}` | Create/list, read/PATCH/delete |
 | `/api/connections/test`, `/api/connections/{id}/test` | POST draft/saved probes |
 | `/api/test-catalog` | GET profiles/modules/current counts |
-| `/api/runs`, `/api/runs/{id}` | Create/list, read snapshots/progress |
+| `/api/runs`, `/api/runs/{id}` | Create/list (with `q` search), read snapshots/progress, DELETE terminal run and disk artifacts |
+| `/api/runs/compare` | GET case-by-case and environment diff between two terminal runs (`baselineId` / `candidateId`) |
 | `/api/runs/{id}/cancel`, `/api/runs/{id}/events` | POST cancel, GET SSE |
-| `/api/runs/{id}/results`, `/report`, `/report.json` under the run | Results, summary/failures and JSON evidence |
+| `/api/runs/{id}/results`, `/report`, `/report.json` under the run | Results (status/module/`q` filters), summary/failures and JSON evidence |
 
 Driver upload uses multipart `metadata` and repeated `files`; defaults 20 artifacts, 100 MiB each,
 250 MiB total. Size/SHA-256 and sorted-digest package fingerprints identify immutable binaries.
@@ -234,8 +236,7 @@ Probes use Worker `Driver.connect`, read best-effort metadata and read-only Orac
 then close without test SQL. Ordinary validation only loads the driver. Used packages/profiles cannot be deleted.
 
 Runs freeze scope/consent, selection, adapter execution and nonsecret settings at enqueue. Optional
-`name` is limited to 200 characters; old unnamed runs use a display fallback. Scheduler is local FIFO
-with bounded Worker concurrency. Locks prevent terminal/cancel races. Filter groups are WAITING,
+`name` is limited to 200 characters; old unnamed runs use a display fallback. Scheduler is local FIFO with bounded Worker concurrency; `ReentrantLock` and row locks protect enqueue, shutdown and terminal/cancel races without virtual-thread pinning. Filter groups are WAITING,
 IN_PROGRESS, COMPLETED, ABNORMAL and CANCELLED; exact `status` and `statusGroup` cannot be combined.
 Filters and counts apply before pagination. Results combine status and module with AND and a stable ID tie break.
 
@@ -287,7 +288,8 @@ realtime events remain in the same bounded subscriber queue until the transport 
 
 Run lists use a closed scalar page projection and two grouped projections, without full run/case entities
 or repeated evidence parsing. List SQL excludes `execution_input`; V15 backfills `execution_summary`
-without per-scenario selection metadata, maintained when execution inputs are frozen.
+without per-scenario selection metadata, maintained when execution inputs are frozen; V16 adds
+sorting and lookup indexes, and query-only service paths run in read-only transactions to skip Hibernate dirty checking.
 List `accounting.scenarios` is empty; list selectionSnapshot retains only catalog version/count and budgets.
 Scenario detail remains available from run details/reports. Status-group predicates and indexed correlated
 counts execute before paging, preserving original status versus interpreted execution outcome.

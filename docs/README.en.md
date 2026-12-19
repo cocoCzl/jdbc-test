@@ -10,7 +10,7 @@ Choose by task; there is no need to read everything in order. For a first test, 
 
 | Task | Guide | Contents |
 |---|---|---|
-| First use | [Usage](usage.md) | Upload → connect → create/run → results → cleanup |
+| First use | [Usage](usage.md) | Upload → connect → create/run → inspect, compare & re-run → cleanup |
 | Deploy and operate | [Deployment](deployment.md) | Choose a mode, configure, back up/restore, upgrade and troubleshoot |
 | Develop and contribute | [Development](development.md) | Local startup, architecture, adapters/scenarios, API/Worker, style and checks |
 | Interpret JDBC results | [JDBC reference](jdbc-capability-contracts.md) | Execution, contracts, extra suite requirements, environment and evidence |

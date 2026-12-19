@@ -6,7 +6,7 @@
 
 目录：[驱动 A → 选择基线 → 驱动 B → 比较](#ab-workflow) · [可比性策略](#comparability) · [输出与退出码](#comparison-exits) · [范围与密钥管理](#keys)
 
-内部基线是用户明确选定的 CLI 报告快照。私有驱动可使用内置适配或显式兼容方言；历史 local/candidate 来源保留读取，不恢复上传包入口。
+内部基线是用户明确选定的 CLI 报告快照（若仅需在界面中查看两次已结束运行的逐用例差异并导出 Markdown/JSON，可直接使用 Web 端的「对比运行」页面）。私有驱动可使用内置适配或显式兼容方言；历史 local/candidate 来源保留读取，不恢复上传包入口。
 它不改变 `adapter.trust`、`formal_eligible`、已知差异或原报告，不构成 JDBC 认证或项目维护者背书。
 默认 `compare --scope formal` 继续要求正式报告资格；两种范围现在都要求完整、版本化的比较证据。
 历史 JSON 保留原样，缺少证据时明确拒绝比较，需要用当前 CLI 重跑。

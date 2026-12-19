@@ -6,7 +6,7 @@ English | [简体中文](internal-regression.zh-CN.md)
 
 Contents: [Run A, select, run B, compare](#ab-workflow) · [Evidence and allowed differences](#comparability) · [Output and CI](#comparison-exits) · [Scope and key management](#keys)
 
-An internal baseline is an explicitly selected snapshot of a CLI report. It does not change
+An internal baseline is an explicitly selected snapshot of a CLI report (for interactive diffing and Markdown/JSON export between two finished runs in the browser, use **Compare runs** in the Web UI). It does not change
 `adapter.trust`, `formal_eligible`, known differences or the original report. Private drivers using bundled adapters or explicit compatible dialect selection can use this workflow.
 Historical local/candidate provenance remains readable without enabling retired package imports. Internal comparison is not JDBC certification or
 maintainer endorsement. The default `compare --scope formal` still requires formal eligibility;

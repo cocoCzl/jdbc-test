@@ -145,9 +145,13 @@ A fully processed progress bar is not a compatibility pass rate.
 | SKIPPED / ABORTED | Explicit skip/abort, including precisely allowed unsupported behavior; not a feature pass |
 | NOT_RUN / INCOMPLETE | Selected but never started / started without completion at task termination |
 
-Filter results by status and module, open details for phase, SQLState/vendor code, observations and
-requirements, and download the JSON report. `completed` includes explicit skips; `started` counts
-actual starts. A terminal record alone does not prove the standard API was invoked. JDBC conclusions,
+Filter results by status, module and keyword; open case details for phase, SQLState/vendor code,
+observations, requirements and one-click copy of stack traces or raw evidence; and download the JSON report.
+Drivers, connections, run history and case results all support keyword search. Finished runs support
+**Re-run with same config**, **Re-run failed cases**, **Compare runs** (case-by-case regressions, fixes,
+duration deltas, plus Markdown/JSON copy and export), and **Delete run record** (which also removes
+report files on disk; active runs must be cancelled first).
+`completed` includes explicit skips; `started` counts actual starts. A terminal record alone does not prove the standard API was invoked. JDBC conclusions,
 SUITE-only requirements and preparation/environment problems remain separate; see [JDBC reference](jdbc-capability-contracts.md).
 Persisted report downloads identify reconstructed sources and `workerReportValidated`; historical
 reports are not retroactively rewritten or supplemented into a new FULL pass rate.
